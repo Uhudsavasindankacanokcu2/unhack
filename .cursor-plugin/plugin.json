@@ -1,0 +1,14 @@
+{
+  "name": "unhack",
+  "version": "1.0.0",
+  "description": "Verify what you ship and prove every fix with receipt-hashed security evidence.",
+  "author": {
+    "name": "Uhudsavasindankacanokcu2",
+    "url": "https://github.com/Uhudsavasindankacanokcu2"
+  },
+  "homepage": "https://github.com/Uhudsavasindankacanokcu2/unhack",
+  "repository": "https://github.com/Uhudsavasindankacanokcu2/unhack",
+  "license": "MIT",
+  "keywords": ["security", "devsecops", "mcp-server", "sarif"],
+  "skills": ".agents/skills"
+}

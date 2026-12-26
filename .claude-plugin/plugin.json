@@ -1,0 +1,27 @@
+{
+  "name": "unhack",
+  "version": "1.0.0",
+  "description": "Verify what you ship and prove every fix with receipt-hashed security evidence across code, dependencies, CI workflows, and local HTTP APIs.",
+  "author": {
+    "name": "Uhudsavasindankacanokcu2",
+    "url": "https://github.com/Uhudsavasindankacanokcu2"
+  },
+  "homepage": "https://github.com/Uhudsavasindankacanokcu2/unhack",
+  "repository": "https://github.com/Uhudsavasindankacanokcu2/unhack",
+  "license": "MIT",
+  "keywords": [
+    "security",
+    "appsec",
+    "devsecops",
+    "mcp-server",
+    "sarif",
+    "verification"
+  ],
+  "skills": "./.agents/skills",
+  "mcpServers": {
+    "unhack": {
+      "command": "unhack",
+      "args": ["mcp"]
+    }
+  }
+}

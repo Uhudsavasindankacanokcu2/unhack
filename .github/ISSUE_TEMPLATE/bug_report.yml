@@ -1,0 +1,24 @@
+name: Bug report
+description: Report a reproducible bug or false positive in unhack
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: "unhack version"
+      placeholder: "e.g. 1.0.0"
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: "Reproduction command and minimal sample"
+      render: shell
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: "Actual vs expected output"
+    validations:
+      required: true

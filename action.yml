@@ -1,0 +1,72 @@
+name: unhack security verification
+description: Zero-dependency code, dependency, CI workflow, and local HTTP security verification with SARIF output and proof-of-fix receipts
+branding:
+  icon: check-circle
+  color: green
+inputs:
+  path:
+    description: "Repository directory to audit"
+    required: false
+    default: "."
+  format:
+    description: "Output format: table, json, sarif, or html"
+    required: false
+    default: "table"
+  out:
+    description: "Optional output file path"
+    required: false
+    default: ""
+  fail-on:
+    description: "Fail threshold: low, medium, high, or critical"
+    required: false
+    default: "high"
+  version:
+    description: "unhack release version (without v prefix)"
+    required: false
+    default: "1.0.0"
+runs:
+  using: composite
+  steps:
+    - name: Install unhack
+      shell: bash
+      env:
+        VER: ${{ inputs.version }}
+      run: |
+        set -euo pipefail
+        case "${RUNNER_OS}" in
+          Linux) os="linux"; ext="tar.gz" ;;
+          macOS) os="darwin"; ext="tar.gz" ;;
+          Windows) os="windows"; ext="zip" ;;
+          *) echo "Unsupported OS: ${RUNNER_OS}"; exit 1 ;;
+        esac
+        case "${RUNNER_ARCH}" in
+          X64) arch="amd64" ;;
+          ARM64) arch="arm64" ;;
+          *) echo "Unsupported arch: ${RUNNER_ARCH}"; exit 1 ;;
+        esac
+        asset="unhack_${VER}_${os}_${arch}.${ext}"
+        base="https://github.com/Uhudsavasindankacanokcu2/unhack/releases/download/v${VER}"
+        tmp="$(mktemp -d)"
+        curl -fsSL "${base}/${asset}" -o "${tmp}/${asset}"
+        curl -fsSL "${base}/SHA256SUMS" -o "${tmp}/SHA256SUMS"
+        (cd "${tmp}" && grep " ${asset}$" SHA256SUMS | sha256sum -c -)
+        mkdir -p "${RUNNER_TEMP}/unhack-bin"
+        if [ "${ext}" = "zip" ]; then
+          7z x "${tmp}/${asset}" -o"${RUNNER_TEMP}/unhack-bin" -y > /dev/null
+        else
+          tar -xzf "${tmp}/${asset}" -C "${RUNNER_TEMP}/unhack-bin"
+        fi
+        echo "${RUNNER_TEMP}/unhack-bin" >> "${GITHUB_PATH}"
+    - name: Run unhack audit
+      shell: bash
+      env:
+        AUDIT_PATH: ${{ inputs.path }}
+        FMT: ${{ inputs.format }}
+        OUT: ${{ inputs.out }}
+        FAIL_ON: ${{ inputs.fail-on }}
+      run: |
+        set -euo pipefail
+        args=(--format "${FMT}")
+        [ -n "${OUT}" ] && args+=(--out "${OUT}")
+        [ -n "${FAIL_ON}" ] && args+=(--fail-on "${FAIL_ON}")
+        unhack audit "${args[@]}" "${AUDIT_PATH}"

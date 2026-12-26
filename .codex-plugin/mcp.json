@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "unhack": {
+      "command": "unhack",
+      "args": ["mcp"]
+    }
+  }
+}

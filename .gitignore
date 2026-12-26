@@ -1,0 +1,7 @@
+/dist
+unhack
+*.sarif
+*.html
+.DS_Store
+*.swp
+.unhack-baseline.json
