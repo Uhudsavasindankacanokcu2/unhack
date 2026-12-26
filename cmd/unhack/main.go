@@ -21,7 +21,7 @@ import (
 )
 
 var (
-	version = "1.1.0"
+	version = "1.2.0"
 	commit  = "none"
 )
 
@@ -46,6 +46,8 @@ Common flags:
   --save <evidence.json>                       Save receipt-hashed Evidence Bundle
   --fail-on low|medium|high|critical           Exit 1 if max finding severity >= threshold
   --osv                                        Query api.osv.dev/v1/querybatch for pinned lockfile packages
+  --staged                                     Limit audit/code findings to git staged files
+  --git-diff <ref>                             Limit audit/code findings to files changed vs <ref>
   --url <url>                                  Optional local loopback/RFC1918 URL for audit/verify
   --allow-external                             Allow HTTP checks against non-private hosts
   --auth-header <val>                          Optional Authorization header (enables JWT alg=none check)
@@ -116,13 +118,15 @@ func cmdDemo() error {
 
 func cmdScan(mode string, args []string) (int, error) {
 	fset := flag.NewFlagSet(mode, flag.ContinueOnError)
-	var format, outPath, savePath, failOn, targetURL, authHeader, tokenA, tokenB string
-	var allowExternal, useOSV bool
+	var format, outPath, savePath, failOn, targetURL, authHeader, tokenA, tokenB, gitDiffRef string
+	var allowExternal, useOSV, staged bool
 	fset.StringVar(&format, "format", "table", "table, json, sarif, or html")
 	fset.StringVar(&outPath, "out", "", "output file path")
 	fset.StringVar(&savePath, "save", "", "save Evidence Bundle JSON")
 	fset.StringVar(&failOn, "fail-on", "", "fail threshold severity")
 	fset.BoolVar(&useOSV, "osv", false, "query api.osv.dev/v1/querybatch for lockfile packages")
+	fset.BoolVar(&staged, "staged", false, "limit findings to git staged files")
+	fset.StringVar(&gitDiffRef, "git-diff", "", "limit findings to files changed relative to git ref")
 	fset.StringVar(&targetURL, "url", "", "optional local URL for audit")
 	fset.BoolVar(&allowExternal, "allow-external", false, "allow non-private HTTP targets")
 	fset.StringVar(&authHeader, "auth-header", "", "optional Authorization header")
@@ -173,6 +177,14 @@ func cmdScan(mode string, args []string) (int, error) {
 			return 1, err
 		}
 		all = append(all, hf...)
+	}
+
+	if (staged || gitDiffRef != "") && len(all) > 0 {
+		changed, err := codeaudit.ChangedFiles(target, staged, gitDiffRef)
+		if err != nil {
+			return 1, err
+		}
+		all = codeaudit.FilterFindings(all, changed)
 	}
 
 	bundle := evidence.BuildBundle(version, target, all)

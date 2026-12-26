@@ -1,7 +1,7 @@
 {
   "name": "unhack",
-  "version": "1.0.0",
-  "description": "Verify what you ship and prove every fix with receipt-hashed security evidence across code, dependencies, CI workflows, and local HTTP APIs.",
+  "version": "1.2.0",
+  "description": "Static, dependency, and local HTTP security verifier with signed proof-of-fix receipts.",
   "author": {
     "name": "Uhudsavasindankacanokcu2",
     "url": "https://github.com/Uhudsavasindankacanokcu2"
@@ -14,8 +14,8 @@
   "mcpServers": "./.codex-plugin/mcp.json",
   "interface": {
     "displayName": "unhack",
-    "shortDescription": "Verify code, prove every fix",
-    "longDescription": "Zero-dependency defensive security verification engine with receipt-hashed proof-of-fix verdicts for Claude Code, Codex, and Cursor.",
+    "shortDescription": "AST taint and proof-of-fix MCP",
+    "longDescription": "Zero-dependency security verifier emitting SHA-256 receipts and optional Ed25519 attestations for Claude Code, Codex, and Cursor.",
     "developerName": "Uhudsavasindankacanokcu2",
     "category": "Developer Tools",
     "capabilities": ["Interactive", "Read"],

@@ -1,7 +1,7 @@
 {
   "name": "unhack",
-  "version": "1.0.0",
-  "description": "Verify what you ship and prove every fix with receipt-hashed security evidence.",
+  "version": "1.2.0",
+  "description": "Static, dependency, and local HTTP security verifier with signed proof-of-fix receipts.",
   "author": {
     "name": "Uhudsavasindankacanokcu2",
     "url": "https://github.com/Uhudsavasindankacanokcu2"

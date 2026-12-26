@@ -112,6 +112,15 @@ func (s *Server) handleToolCall(id any, rawParams json.RawMessage) map[string]an
 		if err != nil {
 			return toolErr(id, err.Error())
 		}
+		staged, _ := p.Arguments["staged"].(bool)
+		diffRef := strArg("git_diff")
+		if staged || diffRef != "" {
+			changed, cerr := codeaudit.ChangedFiles(path, staged, diffRef)
+			if cerr != nil {
+				return toolErr(id, cerr.Error())
+			}
+			findings = codeaudit.FilterFindings(findings, changed)
+		}
 		return toolJSON(id, evidence.BuildBundle(s.Version, path, findings))
 
 	case "unhack_audit_deps":
@@ -185,11 +194,15 @@ func toolDefs() []map[string]any {
 	return []map[string]any{
 		{
 			"name":        "unhack_audit_code",
-			"description": "Scan a directory or file for deterministic security vulnerabilities (SQLi, shell exec, path traversal, TLS skip verify, hardcoded secrets, eval, CORS wildcard, GHA injection, Docker curl|sh) and return a receipt-hashed Evidence Bundle.",
+			"description": "Scan a directory or file for deterministic security vulnerabilities (Go AST taint, JS/Python taint, JWT ParseUnverified, secrets, GHA injection, Docker curl|sh) and return a receipt-hashed Evidence Bundle. Supports inline `unhack:ignore <rule> <reason>` and incremental git diff filtering.",
 			"inputSchema": map[string]any{
-				"type":       "object",
-				"properties": map[string]any{"path": map[string]any{"type": "string", "description": "Directory or file path"}},
-				"required":   []string{"path"},
+				"type": "object",
+				"properties": map[string]any{
+					"path":     map[string]any{"type": "string", "description": "Directory or file path"},
+					"staged":   map[string]any{"type": "boolean", "description": "Limit findings to git staged files"},
+					"git_diff": map[string]any{"type": "string", "description": "Limit findings to files changed relative to this git ref"},
+				},
+				"required": []string{"path"},
 			},
 		},
 		{

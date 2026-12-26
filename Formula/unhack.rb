@@ -1,7 +1,7 @@
 class Unhack < Formula
-  desc "Verify what you ship and prove every fix with receipt-hashed security evidence"
+  desc "Static, dependency, and local HTTP security verifier with signed proof-of-fix receipts"
   homepage "https://github.com/Uhudsavasindankacanokcu2/unhack"
-  version "1.1.0"
+  version "1.2.0"
   license "MIT"
 
   on_macos do

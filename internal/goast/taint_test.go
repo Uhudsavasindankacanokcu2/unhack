@@ -22,6 +22,11 @@ func handler(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 
 	p := r.PathValue("file")
 	_, _ = os.ReadFile(p)
+	_, _ = os.OpenFile(p, os.O_RDONLY, 0)
+	http.ServeFile(w, r, p)
+
+	var jp interface{ ParseUnverified(string, interface{}) error }
+	_ = jp.ParseUnverified(r.Header.Get("Authorization"), nil)
 
 	target := r.URL.Query().Get("url")
 	_, _ = http.Get(target)
@@ -41,6 +46,7 @@ func generateToken() int { return rand.Int() }
 		"ast/go-sqli-taint",
 		"ast/go-cmdi-taint",
 		"ast/go-pathtraversal-taint",
+		"ast/go-jwt-unverified",
 		"ast/go-ssrf-taint",
 		"ast/go-open-redirect-taint",
 		"ast/go-tls-insecure",

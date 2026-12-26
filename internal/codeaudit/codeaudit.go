@@ -2,8 +2,10 @@ package codeaudit
 
 import (
 	"bytes"
+	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -29,6 +31,7 @@ var (
 	skPrefix   = "sk_live_" + "[A-Za-z0-9]{16,}"
 	pemPrefix  = "-----BEGIN " + "(?:RSA |EC |OPENSSH )?PRIVATE KEY-----"
 	secretExpr = awsPrefix + "|" + ghpPrefix + "|" + skPrefix + "|" + pemPrefix
+	ignoreRe   = regexp.MustCompile(`(?://|#)\s*unhack:ignore\s+(\S+)\s+(.+)$`)
 )
 
 var rules = []rule{
@@ -220,7 +223,7 @@ func ScanText(target, content string) []evidence.Finding {
 				}
 			}
 		}
-		return out
+		return applyInlineIgnores(content, out)
 	}
 
 	kind := classifyFile(target)
@@ -298,6 +301,85 @@ func ScanText(target, content string) []evidence.Finding {
 			Proof:    proof,
 			FixHint:  "Use an explicit origin allowlist instead of wildcard when credentials are allowed.",
 		})
+	}
+	return applyInlineIgnores(content, out)
+}
+
+// applyInlineIgnores drops findings explicitly suppressed via
+// `// unhack:ignore <rule-id[,rule-id...]> <reason>` or `# unhack:ignore ...`
+// on the finding line or the immediately preceding line. Bare ignores without
+// a reason (>= 3 chars) are rejected so suppressions stay auditable.
+func applyInlineIgnores(content string, findings []evidence.Finding) []evidence.Finding {
+	if len(findings) == 0 || !strings.Contains(content, "unhack:ignore") {
+		return findings
+	}
+	lines := strings.Split(content, "\n")
+	kept := make([]evidence.Finding, 0, len(findings))
+	for _, f := range findings {
+		if f.Line >= 1 && f.Line <= len(lines) {
+			if lineIgnoresRule(lines[f.Line-1], f.RuleID) {
+				continue
+			}
+			if f.Line >= 2 && lineIgnoresRule(lines[f.Line-2], f.RuleID) {
+				continue
+			}
+		}
+		kept = append(kept, f)
+	}
+	return kept
+}
+
+func lineIgnoresRule(line, ruleID string) bool {
+	m := ignoreRe.FindStringSubmatch(line)
+	if len(m) != 3 {
+		return false
+	}
+	reason := strings.TrimSpace(m[2])
+	reason = strings.TrimSuffix(reason, "*/")
+	reason = strings.TrimSpace(reason)
+	if len(reason) < 3 {
+		return false
+	}
+	for _, tok := range strings.Split(m[1], ",") {
+		if strings.TrimSpace(tok) == ruleID {
+			return true
+		}
+	}
+	return false
+}
+
+// ChangedFiles returns the set of added/copied/modified/renamed relative file paths
+// from git diff (staged or against diffRef).
+func ChangedFiles(dir string, staged bool, diffRef string) (map[string]bool, error) {
+	args := []string{"-C", dir, "diff", "--name-only", "--diff-filter=ACMR"}
+	if staged {
+		args = append(args, "--cached")
+	} else if diffRef != "" {
+		args = append(args, diffRef)
+	}
+	out, err := exec.Command("git", args...).Output()
+	if err != nil {
+		return nil, fmt.Errorf("git diff failed: %w", err)
+	}
+	files := make(map[string]bool)
+	for _, line := range strings.Split(string(out), "\n") {
+		p := strings.TrimSpace(line)
+		if p == "" {
+			continue
+		}
+		files[filepath.ToSlash(filepath.Clean(p))] = true
+	}
+	return files, nil
+}
+
+// FilterFindings keeps only findings whose Target matches an entry in changed.
+func FilterFindings(findings []evidence.Finding, changed map[string]bool) []evidence.Finding {
+	out := make([]evidence.Finding, 0, len(findings))
+	for _, f := range findings {
+		norm := filepath.ToSlash(filepath.Clean(f.Target))
+		if changed[norm] {
+			out = append(out, f)
+		}
 	}
 	return out
 }

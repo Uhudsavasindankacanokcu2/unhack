@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 268" width="920" height="268">
+  <rect x="1" y="1" width="918" height="266" rx="12" fill="#12100b" stroke="#3b2f19" stroke-width="1.5"/>
+  <text x="28" y="34" fill="#FCD34D" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12" font-weight="700">PROOF-OF-FIX ATTESTATION PIPELINE</text>
+  <text x="892" y="34" text-anchor="end" fill="#64748B" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11">unhack-evidence/v1 + crypto/ed25519</text>
+
+  <!-- Stage 1 -->
+  <rect x="28" y="58" width="194" height="148" rx="10" fill="#1b1610" stroke="#F59E0B" stroke-width="1.5"/>
+  <text x="44" y="84" fill="#F59E0B" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700">1. AUDIT</text>
+  <text x="44" y="108" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700">AST + Deps + HTTP</text>
+  <text x="44" y="134" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5">go/parser taint</text>
+  <text x="44" y="152" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5">JS/TS &amp; Python</text>
+  <text x="44" y="170" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5">OSV batch (opt-in)</text>
+  <text x="44" y="190" fill="#F87171" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11">7 open · 58574d9c</text>
+
+  <!-- Arrow -->
+  <path d="M226 132 L252 132" stroke="#F59E0B" stroke-width="2"/>
+  <path d="M246 126 L254 132 L246 138" fill="none" stroke="#F59E0B" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- Stage 2 -->
+  <rect x="258" y="58" width="194" height="148" rx="10" fill="#161412" stroke="#475569" stroke-width="1.5"/>
+  <text x="274" y="84" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700">2. PATCH</text>
+  <text x="274" y="108" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700">Human or Agent</text>
+  <text x="274" y="134" fill="#CBD5E1" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5">fix root cause</text>
+  <text x="274" y="152" fill="#CBD5E1" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5">or document via:</text>
+  <text x="274" y="172" fill="#FCD34D" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5">// unhack:ignore</text>
+  <text x="274" y="188" fill="#FCD34D" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5">  &lt;rule&gt; &lt;reason&gt;</text>
+
+  <!-- Arrow -->
+  <path d="M456 132 L482 132" stroke="#10B981" stroke-width="2"/>
+  <path d="M476 126 L484 132 L476 138" fill="none" stroke="#10B981" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- Stage 3 -->
+  <rect x="488" y="58" width="194" height="148" rx="10" fill="#0f1b16" stroke="#10B981" stroke-width="1.5"/>
+  <text x="504" y="84" fill="#34D399" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700">3. VERIFY</text>
+  <text x="504" y="108" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700">VERIFIED_FIXED</text>
+  <text x="504" y="134" fill="#6EE7B7" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5">fixed:       7</text>
+  <text x="504" y="152" fill="#6EE7B7" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5">still_open:  0</text>
+  <text x="504" y="170" fill="#6EE7B7" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5">regressions: 0</text>
+  <text x="504" y="190" fill="#34D399" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11">receipt: e3b0c442</text>
+
+  <!-- Arrow -->
+  <path d="M686 132 L712 132" stroke="#FCD34D" stroke-width="2"/>
+  <path d="M706 126 L714 132 L706 138" fill="none" stroke="#FCD34D" stroke-width="2" stroke-linecap="round"/>
+
+  <!-- Stage 4 -->
+  <rect x="718" y="58" width="174" height="148" rx="10" fill="#1d180e" stroke="#FCD34D" stroke-width="1.5"/>
+  <text x="734" y="84" fill="#FCD34D" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" font-weight="700">4. ATTEST</text>
+  <text x="734" y="108" fill="#F8FAFC" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Helvetica, Arial, sans-serif" font-size="15" font-weight="700">Ed25519 Signed</text>
+  <text x="734" y="134" fill="#CBD5E1" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11">unhack verify</text>
+  <text x="734" y="152" fill="#CBD5E1" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11">  --sign key</text>
+  <text x="734" y="172" fill="#FCD34D" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5">KOYblzPWDc5q/</text>
+  <text x="734" y="188" fill="#FCD34D" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="10.5">2hHezzN... == ok</text>
+
+  <text x="28" y="238" fill="#64748B" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11.5">Canonical sorted IDs + SHA-256 receipts · Re-running against --staged or --git-diff keeps PR checks incremental.</text>
+</svg>

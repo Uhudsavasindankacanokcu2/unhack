@@ -155,6 +155,14 @@ func analyzeFunc(target string, fset *token.FileSet, name string, ftype *ast.Fun
 		case *ast.CallExpr:
 			pkg, fnName := callTarget(stmt)
 
+			// JWT ParseUnverified skips signature verification.
+			if fnName == "ParseUnverified" {
+				add("ast/go-jwt-unverified", "high", "CWE-347",
+					"JWT token parsed without signature verification", stmt.Pos(),
+					"ParseUnverified(...) called at L"+fmt.Sprint(posLine(stmt.Pos())),
+					"Verify the token signature with Parse/ParseWithClaims and an explicit signing-method check.")
+			}
+
 			// Structural HTTP timeout check.
 			if pkg == "http" && (fnName == "ListenAndServe" || fnName == "ListenAndServeTLS") {
 				add("ast/go-http-missing-timeout", "medium", "CWE-400",
@@ -371,7 +379,7 @@ func isSQLSink(fn string) bool {
 }
 
 func isPathSink(pkg, fn string) bool {
-	if pkg == "os" && (fn == "Open" || fn == "ReadFile" || fn == "WriteFile" || fn == "Create" || fn == "Remove" || fn == "RemoveAll") {
+	if pkg == "os" && (fn == "Open" || fn == "OpenFile" || fn == "ReadFile" || fn == "WriteFile" || fn == "Create" || fn == "Remove" || fn == "RemoveAll") {
 		return true
 	}
 	return pkg == "http" && fn == "ServeFile"

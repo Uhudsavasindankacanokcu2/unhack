@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 jobs:
   test:
@@ -38,6 +39,7 @@ jobs:
         run: |
           CGO_ENABLED=0 go build -trimpath -o unhack ./cmd/unhack
           ./unhack test
+          ./unhack code --fail-on high .
       - name: Check Homebrew formula syntax
         run: ruby -c Formula/unhack.rb
 
