@@ -1,5 +1,5 @@
 /dist
-unhack
+/unhack
 *.sarif
 *.html
 .DS_Store
