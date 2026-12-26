@@ -26,7 +26,8 @@ type Package struct {
 }
 
 // ExtractPackages discovers pinned packages across go.mod, package-lock.json,
-// Cargo.lock, and requirements.txt.
+// yarn.lock, pnpm-lock.yaml, Cargo.lock, requirements.txt, uv.lock, poetry.lock,
+// Gemfile.lock, and composer.lock.
 func ExtractPackages(root string) ([]Package, error) {
 	var pkgs []Package
 	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
@@ -55,6 +56,14 @@ func ExtractPackages(root string) ([]Package, error) {
 			if raw, err := os.ReadFile(path); err == nil {
 				pkgs = append(pkgs, parsePackageLock(rel, raw)...)
 			}
+		case "yarn.lock":
+			if raw, err := os.ReadFile(path); err == nil {
+				pkgs = append(pkgs, parseYarnLock(rel, string(raw))...)
+			}
+		case "pnpm-lock.yaml":
+			if raw, err := os.ReadFile(path); err == nil {
+				pkgs = append(pkgs, parsePnpmLock(rel, string(raw))...)
+			}
 		case "cargo.lock":
 			if raw, err := os.ReadFile(path); err == nil {
 				pkgs = append(pkgs, parseTOMLPackageLock(rel, string(raw), "crates.io")...)
@@ -66,6 +75,14 @@ func ExtractPackages(root string) ([]Package, error) {
 		case "requirements.txt":
 			if raw, err := os.ReadFile(path); err == nil {
 				pkgs = append(pkgs, parseRequirementsPinned(rel, string(raw))...)
+			}
+		case "gemfile.lock":
+			if raw, err := os.ReadFile(path); err == nil {
+				pkgs = append(pkgs, parseGemfileLock(rel, string(raw))...)
+			}
+		case "composer.lock":
+			if raw, err := os.ReadFile(path); err == nil {
+				pkgs = append(pkgs, parseComposerLock(rel, raw)...)
 			}
 		}
 		return nil
@@ -175,6 +192,204 @@ func parseRequirementsPinned(rel, content string) []Package {
 				out = append(out, Package{Ecosystem: "PyPI", Name: name, Version: ver, Source: rel})
 			}
 		}
+	}
+	return out
+}
+
+// parseYarnLock extracts pinned npm packages from Yarn v1 classic and Yarn Berry lockfiles.
+func parseYarnLock(rel, content string) []Package {
+	var out []Package
+	seen := make(map[string]bool)
+	var curName string
+
+	extractYarnName := func(header string) string {
+		h := strings.TrimSuffix(strings.TrimSpace(header), ":")
+		if comma := strings.IndexByte(h, ','); comma >= 0 {
+			h = strings.TrimSpace(h[:comma])
+		}
+		h = strings.Trim(h, `"'`)
+		if h == "" || strings.HasPrefix(h, "__") {
+			return ""
+		}
+		// Handle scoped packages like @scope/pkg@^1.0.0 or @scope/pkg@npm:^1.0.0.
+		searchFrom := 0
+		if strings.HasPrefix(h, "@") {
+			searchFrom = 1
+		}
+		at := strings.IndexByte(h[searchFrom:], '@')
+		if at <= 0 {
+			return ""
+		}
+		return h[:searchFrom+at]
+	}
+
+	for _, raw := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if !strings.HasPrefix(raw, " ") && !strings.HasPrefix(raw, "\t") && strings.HasSuffix(trimmed, ":") {
+			curName = extractYarnName(trimmed)
+			continue
+		}
+		if curName == "" {
+			continue
+		}
+		var ver string
+		if strings.HasPrefix(trimmed, "version ") {
+			ver = strings.Trim(strings.TrimSpace(strings.TrimPrefix(trimmed, "version ")), `"'`)
+		} else if strings.HasPrefix(trimmed, "version:") {
+			ver = strings.Trim(strings.TrimSpace(strings.TrimPrefix(trimmed, "version:")), `"'`)
+		}
+		if ver != "" {
+			key := curName + "@" + ver
+			if !seen[key] {
+				seen[key] = true
+				out = append(out, Package{Ecosystem: "npm", Name: curName, Version: ver, Source: rel})
+			}
+			curName = ""
+		}
+	}
+	return out
+}
+
+// parsePnpmLock extracts pinned npm packages from pnpm-lock.yaml (v6 and v9 formats).
+func parsePnpmLock(rel, content string) []Package {
+	var out []Package
+	seen := make(map[string]bool)
+	inPackages := false
+
+	for _, raw := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" || strings.HasPrefix(trimmed, "#") {
+			continue
+		}
+		if !strings.HasPrefix(raw, " ") && !strings.HasPrefix(raw, "\t") {
+			inPackages = (trimmed == "packages:")
+			continue
+		}
+		if !inPackages {
+			continue
+		}
+		// Top-level entries under packages: are indented by 2 spaces and end with ':'.
+		if !strings.HasPrefix(raw, "  ") || strings.HasPrefix(raw, "   ") || !strings.HasSuffix(trimmed, ":") {
+			continue
+		}
+		key := strings.TrimSuffix(trimmed, ":")
+		key = strings.Trim(key, `"'`)
+		key = strings.TrimPrefix(key, "/")
+		if paren := strings.IndexByte(key, '('); paren >= 0 {
+			key = key[:paren]
+		}
+		if key == "" {
+			continue
+		}
+		// Find last '@' separating name and version (preserving leading @scope/).
+		at := strings.LastIndexByte(key, '@')
+		if at <= 0 || at+1 >= len(key) {
+			continue
+		}
+		name := key[:at]
+		ver := key[at+1:]
+		if idx := strings.IndexByte(ver, '_'); idx > 0 {
+			ver = ver[:idx]
+		}
+		if name == "" || ver == "" {
+			continue
+		}
+		dedup := name + "@" + ver
+		if !seen[dedup] {
+			seen[dedup] = true
+			out = append(out, Package{Ecosystem: "npm", Name: name, Version: ver, Source: rel})
+		}
+	}
+	return out
+}
+
+// parseGemfileLock extracts top-level RubyGems specs from Gemfile.lock.
+func parseGemfileLock(rel, content string) []Package {
+	var out []Package
+	seen := make(map[string]bool)
+	inGem := false
+	inSpecs := false
+
+	for _, raw := range strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n") {
+		trimmed := strings.TrimSpace(raw)
+		if trimmed == "" {
+			inSpecs = false
+			continue
+		}
+		if !strings.HasPrefix(raw, " ") {
+			inGem = (trimmed == "GEM")
+			inSpecs = false
+			continue
+		}
+		if !inGem {
+			continue
+		}
+		if raw == "  specs:" {
+			inSpecs = true
+			continue
+		}
+		if !inSpecs {
+			continue
+		}
+		// Top-level resolved gems have exact 4-space indentation: "    rack (2.2.8)"
+		if !strings.HasPrefix(raw, "    ") || strings.HasPrefix(raw, "     ") {
+			continue
+		}
+		lp := strings.IndexByte(trimmed, '(')
+		rp := strings.LastIndexByte(trimmed, ')')
+		if lp <= 1 || rp <= lp+1 {
+			continue
+		}
+		name := strings.TrimSpace(trimmed[:lp])
+		ver := strings.TrimSpace(trimmed[lp+1 : rp])
+		// Strip platform suffixes such as "1.15.4-x86_64-linux" or "1.15.4-arm64-darwin".
+		for _, plat := range []string{"-x86_64-", "-arm64-", "-aarch64-", "-java", "-universal-", "-mingw", "-mswin"} {
+			if idx := strings.Index(ver, plat); idx > 0 {
+				ver = ver[:idx]
+			}
+		}
+		if name != "" && ver != "" && !seen[name+"@"+ver] {
+			seen[name+"@"+ver] = true
+			out = append(out, Package{Ecosystem: "RubyGems", Name: name, Version: ver, Source: rel})
+		}
+	}
+	return out
+}
+
+// parseComposerLock extracts pinned Packagist packages from PHP composer.lock.
+func parseComposerLock(rel string, raw []byte) []Package {
+	var lock struct {
+		Packages []struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"packages"`
+		PackagesDev []struct {
+			Name    string `json:"name"`
+			Version string `json:"version"`
+		} `json:"packages-dev"`
+	}
+	if err := json.Unmarshal(raw, &lock); err != nil {
+		return nil
+	}
+	var out []Package
+	seen := make(map[string]bool)
+	add := func(name, ver string) {
+		name = strings.TrimSpace(name)
+		ver = strings.TrimPrefix(strings.TrimSpace(ver), "v")
+		if name == "" || ver == "" || seen[name+"@"+ver] {
+			return
+		}
+		seen[name+"@"+ver] = true
+		out = append(out, Package{Ecosystem: "Packagist", Name: name, Version: ver, Source: rel})
+	}
+	for _, p := range lock.Packages {
+		add(p.Name, p.Version)
+	}
+	for _, p := range lock.PackagesDev {
+		add(p.Name, p.Version)
 	}
 	return out
 }

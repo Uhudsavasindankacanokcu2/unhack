@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.4.0 - 2026-12-26
+
+- Expanded `depsaudit.ExtractPackages` (`--osv`) to parse `pnpm-lock.yaml` (v6/v9), `yarn.lock` (classic & Berry), Ruby `Gemfile.lock` (`RubyGems`), and PHP `composer.lock` (`Packagist`) — covering 10 lockfile formats with zero external dependencies.
+- Added explicit least-privilege `permissions: contents: read` in `.github/workflows/ci.yml`.
+
 ## 1.3.0 - 2026-12-26
 
 - Added two-pass package-level inter-procedural Go AST taint summaries (`internal/goast.AnalyzePackageFiles`) tracking source helpers, passthrough helpers, path-cleaning helpers, and sink wrappers across `.go` files in the same directory.

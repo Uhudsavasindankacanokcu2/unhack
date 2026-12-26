@@ -98,7 +98,7 @@ Bare `// unhack:ignore ast/go-tls-insecure` comments without a reason are reject
 ## GitHub Action
 
 ```yaml
-- uses: Uhudsavasindankacanokcu2/unhack@v1.3.0
+- uses: Uhudsavasindankacanokcu2/unhack@v1.4.0
   with:
     path: .
     format: sarif
