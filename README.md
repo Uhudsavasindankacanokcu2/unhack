@@ -12,6 +12,8 @@ Local-first static analysis, dependency hygiene, and loopback HTTP checks that s
 [![Go](https://img.shields.io/badge/go-1.22%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
+[Sponsor](https://github.com/sponsors/Uhudsavasindankacanokcu2)
+
 [Architecture](docs/ARCHITECTURE.md) · [Security advisories](https://github.com/Uhudsavasindankacanokcu2/unhack/security/advisories/new) · [Contributing](CONTRIBUTING.md)
 
 <p align="center">
