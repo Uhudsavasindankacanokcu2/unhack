@@ -7,22 +7,22 @@ class Unhack < Formula
   on_macos do
     on_arm do
       url "https://github.com/Uhudsavasindankacanokcu2/unhack/releases/download/v#{version}/unhack_#{version}_darwin_arm64.tar.gz"
-      sha256 "d4ec0353a49bbc50f08ade2bfea9d3c21f8234993a050c8e29190948535faa9d"
+      sha256 "1eb32b6035b3330b6bdfd6bd72b5b50fabd1524fb96246d1df4a3c6337140cdf"
     end
     on_intel do
       url "https://github.com/Uhudsavasindankacanokcu2/unhack/releases/download/v#{version}/unhack_#{version}_darwin_amd64.tar.gz"
-      sha256 "73d26fd445eb2f78a5c1b3bf679634a76ebb4ac37204cd99124f36f13a544801"
+      sha256 "4e00fe3c4ab6bf52d1bcdadd242c92368a09304dd9ab7086b0f08257aee806a6"
     end
   end
 
   on_linux do
     on_arm do
       url "https://github.com/Uhudsavasindankacanokcu2/unhack/releases/download/v#{version}/unhack_#{version}_linux_arm64.tar.gz"
-      sha256 "404063b395d3b97885300e28608aba3592925f86086af3054df188d63e1567d4"
+      sha256 "223f8745994b8b653926db83574db726bb5d67b2632605316966321871a3026d"
     end
     on_intel do
       url "https://github.com/Uhudsavasindankacanokcu2/unhack/releases/download/v#{version}/unhack_#{version}_linux_amd64.tar.gz"
-      sha256 "d132d294a087bed3929f76bf82d009574c6f7003481772d2330c678e7464562f"
+      sha256 "c1718070cbc834484037e9ca303e30a19abeac048fa7c349690b3d82f2e59726"
     end
   end
 
