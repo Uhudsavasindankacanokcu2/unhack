@@ -1,13 +1,17 @@
 package main
 
 import (
+	"crypto/ed25519"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 
+	"github.com/Uhudsavasindankacanokcu2/unhack/internal/attest"
 	"github.com/Uhudsavasindankacanokcu2/unhack/internal/codeaudit"
 	"github.com/Uhudsavasindankacanokcu2/unhack/internal/demo"
 	"github.com/Uhudsavasindankacanokcu2/unhack/internal/depsaudit"
@@ -17,19 +21,21 @@ import (
 )
 
 var (
-	version = "1.0.0"
+	version = "1.1.0"
 	commit  = "none"
 )
 
 const usageText = `unhack - verify what you ship, prove every fix
 
 Usage:
-  unhack demo                                  Run live local proof-of-fix demonstration
-  unhack audit [flags] <dir>                   Run code + deps audit (+ optional --url check)
-  unhack code [flags] <dir>                    Scan source files, Dockerfiles, and workflows
-  unhack deps [flags] <dir>                    Audit dependency manifests and CI actions
+  unhack demo                                  Run live local go/ast taint + Ed25519 proof-of-fix demo
+  unhack audit [flags] <dir>                   Run code (AST/taint) + deps (+ optional --osv/--url) audit
+  unhack code [flags] <dir>                    Run Go AST taint, JS/Python taint, and static checks
+  unhack deps [--osv] [flags] <dir>            Audit manifests, workflows, and optional OSV.dev lockfiles
   unhack http [flags] <local-url>              Defensive read-only HTTP/API check
-  unhack verify --baseline <file> [flags] <dir> Prove baseline findings are VERIFIED_FIXED
+  unhack verify --baseline <file> [flags] <dir> Prove baseline findings are VERIFIED_FIXED (+ optional --sign)
+  unhack keygen [--out-dir .unhack]            Generate an Ed25519 attestation keypair
+  unhack verify-attestation --pub <key> <file> Verify a signed proof-of-fix attestation JSON
   unhack mcp                                   Start stdio JSON-RPC 2.0 MCP server
   unhack test                                  Run offline self-verification suite
   unhack version                               Print version
@@ -39,6 +45,7 @@ Common flags:
   --out <path>                                 Write output to file
   --save <evidence.json>                       Save receipt-hashed Evidence Bundle
   --fail-on low|medium|high|critical           Exit 1 if max finding severity >= threshold
+  --osv                                        Query api.osv.dev/v1/querybatch for pinned lockfile packages
   --url <url>                                  Optional local loopback/RFC1918 URL for audit/verify
   --allow-external                             Allow HTTP checks against non-private hosts
   --auth-header <val>                          Optional Authorization header (enables JWT alg=none check)
@@ -65,6 +72,10 @@ func main() {
 		code, err = cmdHTTP(os.Args[2:])
 	case "verify":
 		code, err = cmdVerify(os.Args[2:])
+	case "keygen":
+		err = cmdKeygen(os.Args[2:])
+	case "verify-attestation":
+		err = cmdVerifyAttestation(os.Args[2:])
 	case "mcp":
 		err = (&mcp.Server{Version: version}).Serve(os.Stdin, os.Stdout)
 	case "test":
@@ -94,6 +105,11 @@ func cmdDemo() error {
 	fmt.Print(evidence.RenderTable(res.Before))
 	fmt.Println()
 	fmt.Print(evidence.RenderVerifyTable(res.Verification))
+	sigShort := res.Attestation.Signature
+	if len(sigShort) > 20 {
+		sigShort = sigShort[:20] + "..."
+	}
+	fmt.Printf("  ed25519 attestation: verified (%s)\n", sigShort)
 	fmt.Printf("\nelapsed: %.2fms  (sandbox cleaned, zero external traffic)\n", res.ElapsedMS)
 	return nil
 }
@@ -101,11 +117,12 @@ func cmdDemo() error {
 func cmdScan(mode string, args []string) (int, error) {
 	fset := flag.NewFlagSet(mode, flag.ContinueOnError)
 	var format, outPath, savePath, failOn, targetURL, authHeader, tokenA, tokenB string
-	var allowExternal bool
+	var allowExternal, useOSV bool
 	fset.StringVar(&format, "format", "table", "table, json, sarif, or html")
 	fset.StringVar(&outPath, "out", "", "output file path")
 	fset.StringVar(&savePath, "save", "", "save Evidence Bundle JSON")
 	fset.StringVar(&failOn, "fail-on", "", "fail threshold severity")
+	fset.BoolVar(&useOSV, "osv", false, "query api.osv.dev/v1/querybatch for lockfile packages")
 	fset.StringVar(&targetURL, "url", "", "optional local URL for audit")
 	fset.BoolVar(&allowExternal, "allow-external", false, "allow non-private HTTP targets")
 	fset.StringVar(&authHeader, "auth-header", "", "optional Authorization header")
@@ -133,6 +150,17 @@ func cmdScan(mode string, args []string) (int, error) {
 			return 1, err
 		}
 		all = append(all, df...)
+		if useOSV {
+			pkgs, err := depsaudit.ExtractPackages(target)
+			if err != nil {
+				return 1, err
+			}
+			of, err := depsaudit.QueryOSV(pkgs, "")
+			if err != nil {
+				return 1, err
+			}
+			all = append(all, of...)
+		}
 	}
 	if mode == "audit" && targetURL != "" {
 		hf, err := httpcheck.Check(targetURL, httpcheck.Options{
@@ -185,7 +213,7 @@ func cmdHTTP(args []string) (int, error) {
 
 func cmdVerify(args []string) (int, error) {
 	fset := flag.NewFlagSet("verify", flag.ContinueOnError)
-	var basePath, format, outPath, targetURL, authHeader string
+	var basePath, format, outPath, targetURL, authHeader, signKey, attOut string
 	var allowExternal bool
 	fset.StringVar(&basePath, "baseline", "", "baseline Evidence Bundle JSON")
 	fset.StringVar(&format, "format", "table", "table or json")
@@ -193,6 +221,8 @@ func cmdVerify(args []string) (int, error) {
 	fset.StringVar(&targetURL, "url", "", "optional local URL")
 	fset.BoolVar(&allowExternal, "allow-external", false, "allow non-private HTTP targets")
 	fset.StringVar(&authHeader, "auth-header", "", "optional Authorization header")
+	fset.StringVar(&signKey, "sign", "", "Ed25519 private key path to sign an attestation")
+	fset.StringVar(&attOut, "attestation", "unhack-attestation.json", "output path for signed attestation JSON")
 	if err := fset.Parse(args); err != nil {
 		return 2, err
 	}
@@ -223,6 +253,25 @@ func cmdVerify(args []string) (int, error) {
 	cur := evidence.BuildBundle(version, target, all)
 	rep := evidence.Verify(base, cur)
 
+	if signKey != "" {
+		privBytes, err := attest.LoadKey(signKey)
+		if err != nil {
+			return 1, fmt.Errorf("load signing key: %w", err)
+		}
+		gitCommit := ""
+		if out, err := exec.Command("git", "-C", target, "rev-parse", "--short", "HEAD").Output(); err == nil {
+			gitCommit = strings.TrimSpace(string(out))
+		}
+		att, err := attest.SignVerification(ed25519.PrivateKey(privBytes), target, gitCommit, rep)
+		if err != nil {
+			return 1, err
+		}
+		if err := attest.Save(attOut, att); err != nil {
+			return 1, err
+		}
+		fmt.Fprintf(os.Stderr, "unhack: wrote Ed25519 attestation to %s\n", attOut)
+	}
+
 	var rendered string
 	if strings.EqualFold(format, "json") {
 		b, _ := json.MarshalIndent(rep, "", "  ")
@@ -241,6 +290,48 @@ func cmdVerify(args []string) (int, error) {
 		return 1, nil
 	}
 	return 0, nil
+}
+
+func cmdKeygen(args []string) error {
+	fset := flag.NewFlagSet("keygen", flag.ContinueOnError)
+	var outDir string
+	fset.StringVar(&outDir, "out-dir", ".unhack", "directory for unhack.key and unhack.pub")
+	if err := fset.Parse(args); err != nil {
+		return err
+	}
+	privPath := filepath.Join(outDir, "unhack.key")
+	pubPath := filepath.Join(outDir, "unhack.pub")
+	if _, _, err := attest.GenerateKeypair(privPath, pubPath); err != nil {
+		return err
+	}
+	fmt.Printf("generated Ed25519 keypair:\n  private: %s (0600, keep secret)\n  public:  %s\n", privPath, pubPath)
+	return nil
+}
+
+func cmdVerifyAttestation(args []string) error {
+	fset := flag.NewFlagSet("verify-attestation", flag.ContinueOnError)
+	var pubPath string
+	fset.StringVar(&pubPath, "pub", "", "path to Ed25519 public key")
+	if err := fset.Parse(args); err != nil {
+		return err
+	}
+	if pubPath == "" || fset.NArg() != 1 {
+		return errors.New("usage: unhack verify-attestation --pub <unhack.pub> <attestation.json>")
+	}
+	pubBytes, err := attest.LoadKey(pubPath)
+	if err != nil {
+		return err
+	}
+	att, err := attest.Load(fset.Arg(0))
+	if err != nil {
+		return err
+	}
+	if err := attest.VerifyAttestation(ed25519.PublicKey(pubBytes), att); err != nil {
+		return err
+	}
+	fmt.Printf("ok  Ed25519 attestation valid: verdict=%s target=%s commit=%s baseline=%s current=%s\n",
+		att.Payload.Verdict, att.Payload.Target, att.Payload.GitCommit, att.Payload.BaselineReceipt[:12], att.Payload.CurrentReceipt[:12])
+	return nil
 }
 
 func emitBundle(b evidence.Bundle, format, outPath, savePath, failOn string) (int, error) {

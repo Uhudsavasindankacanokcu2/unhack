@@ -5,23 +5,30 @@ import "testing"
 func TestScanTextRules(t *testing.T) {
 	fakeKey := "sk_live_" + "9876543210abcdef123456"
 	sample := `package main
-func f() {
-	q := fmt.Sprintf("SELECT * FROM u WHERE id='%s'", id)
-	_ = exec.Command("sh", "-c", "cat "+p)
-	_ = filepath.Join(base, r.URL.Query().Get("f"))
-	tlsCfg := &tls.Config{InsecureSkipVerify: true}
+import (
+	"crypto/tls"
+	"database/sql"
+	"net/http"
+	"os"
+	"os/exec"
+)
+func f(db *sql.DB, r *http.Request) {
+	id := r.URL.Query().Get("id")
+	q := "SELECT * FROM u WHERE id='" + id + "'"
+	_, _ = db.Query(q)
+	_ = exec.Command("sh", "-c", "cat "+id)
+	_, _ = os.ReadFile(r.PathValue("f"))
+	_ = &tls.Config{InsecureSkipVerify: true}
 	key := "` + fakeKey + `"
-	_ = eval(userInput)
-	_ = q; _ = key
+	_ = key
 }`
 	fs := ScanText("app.go", sample)
 	want := map[string]bool{
-		"code/sql-string-concat":   false,
-		"code/shell-exec-interp":   false,
-		"code/path-traversal-join": false,
-		"code/tls-skip-verify":     false,
-		"code/hardcoded-secret":    false,
-		"code/eval-dynamic":        false,
+		"ast/go-sqli-taint":          false,
+		"ast/go-cmdi-taint":          false,
+		"ast/go-pathtraversal-taint": false,
+		"ast/go-tls-insecure":        false,
+		"code/hardcoded-secret":      false,
 	}
 	for _, f := range fs {
 		if _, ok := want[f.RuleID]; ok {
@@ -30,8 +37,18 @@ func f() {
 	}
 	for rule, hit := range want {
 		if !hit {
-			t.Errorf("expected rule %s to trigger", rule)
+			t.Errorf("expected rule %s to trigger, got %+v", rule, fs)
 		}
+	}
+
+	js := "const q = \"SELECT * FROM u WHERE id = \" + id;\neval(userInput);\n"
+	jfs := ScanText("api.js", js)
+	jseen := make(map[string]bool)
+	for _, f := range jfs {
+		jseen[f.RuleID] = true
+	}
+	if !jseen["code/sql-string-concat"] || !jseen["code/eval-dynamic"] {
+		t.Fatalf("expected JS sql-concat & eval, got %+v", jfs)
 	}
 
 	gha := "run: echo ${{ github.event.issue.title }}\n"

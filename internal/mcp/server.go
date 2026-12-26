@@ -123,6 +123,13 @@ func (s *Server) handleToolCall(id any, rawParams json.RawMessage) map[string]an
 		if err != nil {
 			return toolErr(id, err.Error())
 		}
+		if online, _ := p.Arguments["online_osv"].(bool); online {
+			if pkgs, perr := depsaudit.ExtractPackages(path); perr == nil && len(pkgs) > 0 {
+				if of, oerr := depsaudit.QueryOSV(pkgs, ""); oerr == nil {
+					findings = append(findings, of...)
+				}
+			}
+		}
 		return toolJSON(id, evidence.BuildBundle(s.Version, path, findings))
 
 	case "unhack_check_http":
@@ -187,11 +194,14 @@ func toolDefs() []map[string]any {
 		},
 		{
 			"name":        "unhack_audit_deps",
-			"description": "Audit package.json, requirements.txt, and GitHub Actions workflows for risky install scripts, unpinned actions, plaintext HTTP deps, and wildcard versions.",
+			"description": "Audit package.json, requirements.txt, and GitHub Actions workflows for risky install scripts, unpinned actions, plaintext HTTP deps, wildcard versions, and optional OSV.dev batch advisories.",
 			"inputSchema": map[string]any{
-				"type":       "object",
-				"properties": map[string]any{"path": map[string]any{"type": "string", "description": "Repository path"}},
-				"required":   []string{"path"},
+				"type": "object",
+				"properties": map[string]any{
+					"path":       map[string]any{"type": "string", "description": "Repository path"},
+					"online_osv": map[string]any{"type": "boolean", "description": "Query api.osv.dev/v1/querybatch for pinned lockfile packages"},
+				},
+				"required": []string{"path"},
 			},
 		},
 		{

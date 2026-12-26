@@ -16,7 +16,7 @@ Audit code, dependencies, CI workflows, and local HTTP APIs, emit receipt-hashed
 [![Go](https://img.shields.io/badge/go-1.22%2B-00ADD8?logo=go&logoColor=white)](go.mod)
 [![License](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 
-<sub>**English** · [简体中文](docs/readme/README_zh.md) · [日本語](docs/readme/README_ja.md) · [한국어](docs/readme/README_ko.md) · [Türkçe](docs/readme/README_tr.md) · [Español](docs/readme/README_es.md) · [Deutsch](docs/readme/README_de.md) · [Français](docs/readme/README_fr.md)</sub>
+<sub>[Architecture](docs/ARCHITECTURE.md) · [Security / GHSA](https://github.com/Uhudsavasindankacanokcu2/unhack/security/advisories/new) · [Contributing](CONTRIBUTING.md) · [Open issues](https://github.com/Uhudsavasindankacanokcu2/unhack/issues)</sub>
 
 <br />
 
@@ -49,8 +49,10 @@ unhack demo
 # Audit the current repo and save a receipt baseline
 unhack audit --save .unhack-baseline.json .
 
-# After patching, prove zero findings remain and zero regressions were introduced
-unhack verify --baseline .unhack-baseline.json .
+# Sign a Proof-of-Fix attestation with Ed25519
+unhack keygen --out-dir .unhack
+unhack verify --baseline .unhack-baseline.json --sign .unhack/unhack.key --attestation fix.att.json .
+unhack verify-attestation --pub .unhack/unhack.pub fix.att.json
 ```
 
 **Install script (verifies `SHA256SUMS`):**
@@ -92,9 +94,10 @@ Add `unhack` to any MCP-compatible client:
 
 | Engine | Deterministic rules |
 | --- | --- |
-| `code` | SQL string concatenation (CWE-89), shell exec interpolation & `shell=True` (CWE-78), HTTP-param path joins (CWE-22), TLS skip-verify (CWE-295), hardcoded credentials/private keys (CWE-798), `eval`/`new Function` (CWE-95), CORS wildcard+creds (CWE-942), GitHub Actions script injection (CWE-94), Dockerfile `curl\|sh` & `chmod 777` (CWE-829) |
-| `deps` | Suspicious npm lifecycle install scripts (CWE-506), unpinned third-party GitHub Actions (CWE-829), plaintext `http://` dependencies, wildcard/`latest` package versions |
+| `code` | **Go `go/ast` intra-procedural taint** (`SQLi` CWE-89, `CMDi` CWE-78, `path traversal` CWE-22, `SSRF` CWE-918, `open redirect` CWE-601) with `strconv` / `filepath.Base` / `HasPrefix` sanitizer tracking, structural checks for missing `http.Server` header timeouts (CWE-400), `InsecureSkipVerify: true` (CWE-295), `math/rand` in secret/token functions (CWE-338); **JS/TS & Python multi-line lexical taint**; hardcoded secrets (CWE-798), GitHub Actions injection (CWE-94), Dockerfile `curl\|sh` (CWE-829) |
+| `deps` | Suspicious npm lifecycle install scripts (CWE-506), unpinned third-party GitHub Actions (CWE-829), plaintext `http://` dependencies, wildcard/`latest` versions, and optional `--osv` lockfile batch queries (`go.mod`, `package-lock.json`, `Cargo.lock`, `requirements.txt` -> `api.osv.dev/v1/querybatch`) |
 | `http` (local/RFC1918 default) | Missing security headers (`nosniff`, `X-Frame-Options`, `CSP`), CORS arbitrary `Origin` reflection with credentials, cookie missing `HttpOnly`/`SameSite`, exposed `/.env`, `/.git/HEAD`, `/debug/pprof/`, `/server-status`, JWT `alg=none` acceptance, two-credential differential auth check |
+| `attest` | Ed25519 signed Proof-of-Fix attestations (`unhack keygen`, `unhack verify --sign`, `unhack verify-attestation --pub`) using `crypto/ed25519` |
 
 ## How it compares
 

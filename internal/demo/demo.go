@@ -1,6 +1,8 @@
 package demo
 
 import (
+	"crypto/ed25519"
+	"crypto/rand"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -8,17 +10,19 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/Uhudsavasindankacanokcu2/unhack/internal/attest"
 	"github.com/Uhudsavasindankacanokcu2/unhack/internal/codeaudit"
 	"github.com/Uhudsavasindankacanokcu2/unhack/internal/depsaudit"
 	"github.com/Uhudsavasindankacanokcu2/unhack/internal/evidence"
 	"github.com/Uhudsavasindankacanokcu2/unhack/internal/httpcheck"
 )
 
-// Result captures the full before/after proof-of-fix demonstration.
+// Result captures the full before/after proof-of-fix demonstration with Ed25519 attestation.
 type Result struct {
 	Before       evidence.Bundle             `json:"before"`
 	After        evidence.Bundle             `json:"after"`
 	Verification evidence.VerificationReport `json:"verification"`
+	Attestation  attest.Attestation          `json:"attestation"`
 	ElapsedMS    float64                     `json:"elapsed_ms"`
 }
 
@@ -59,16 +63,21 @@ func Run(version string) (Result, error) {
 	}))
 	defer srv.Close()
 
-	// Vulnerable files.
+	// Vulnerable Go handler demonstrating multi-line go/ast taint + TLS/timeout issues.
 	_ = os.WriteFile(filepath.Join(dir, "handler.go"), []byte(`package app
 import (
 	"crypto/tls"
-	"fmt"
+	"database/sql"
+	"net/http"
 	"os/exec"
 )
-func query(u string) string { return fmt.Sprintf("SELECT * FROM users WHERE name='%s'", u) }
-func run(arg string) *exec.Cmd { return exec.Command("sh", "-c", "ls "+arg) }
-func tlsCfg() *tls.Config { return &tls.Config{InsecureSkipVerify: true} }
+func handle(db *sql.DB, r *http.Request) {
+	uid := r.URL.Query().Get("id")
+	q := "SELECT email FROM users WHERE id = '" + uid + "'"
+	_, _ = db.Query(q)
+	_ = exec.Command("sh", "-c", "ls "+uid)
+	_ = &tls.Config{InsecureSkipVerify: true}
+}
 `), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{
   "name": "demo-app",
@@ -102,11 +111,17 @@ func tlsCfg() *tls.Config { return &tls.Config{InsecureSkipVerify: true} }
 	_ = os.WriteFile(filepath.Join(dir, "handler.go"), []byte(`package app
 import (
 	"crypto/tls"
+	"database/sql"
+	"net/http"
 	"os/exec"
+	"strconv"
 )
-func query() string { return "SELECT * FROM users WHERE name = $1" }
-func run(arg string) *exec.Cmd { return exec.Command("ls", "--", arg) }
-func tlsCfg() *tls.Config { return &tls.Config{MinVersion: tls.VersionTLS12} }
+func handle(db *sql.DB, r *http.Request) {
+	uid, _ := strconv.Atoi(r.URL.Query().Get("id"))
+	_, _ = db.Query("SELECT email FROM users WHERE id = $1", uid)
+	_ = exec.Command("ls", "--", r.URL.Query().Get("dir"))
+	_ = &tls.Config{MinVersion: tls.VersionTLS12}
+}
 `), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "package.json"), []byte(`{
   "name": "demo-app",
@@ -117,11 +132,25 @@ func tlsCfg() *tls.Config { return &tls.Config{MinVersion: tls.VersionTLS12} }
 	if err != nil {
 		return Result{}, err
 	}
+	ver := evidence.Verify(before, after)
+
+	pub, priv, err := ed25519.GenerateKey(rand.Reader)
+	if err != nil {
+		return Result{}, err
+	}
+	att, err := attest.SignVerification(priv, "sandbox://demo-app", "demo", ver)
+	if err != nil {
+		return Result{}, err
+	}
+	if err := attest.VerifyAttestation(pub, att); err != nil {
+		return Result{}, err
+	}
 
 	return Result{
 		Before:       before,
 		After:        after,
-		Verification: evidence.Verify(before, after),
+		Verification: ver,
+		Attestation:  att,
 		ElapsedMS:    float64(time.Since(start).Microseconds()) / 1000.0,
 	}, nil
 }

@@ -9,6 +9,8 @@ import (
 	"strings"
 
 	"github.com/Uhudsavasindankacanokcu2/unhack/internal/evidence"
+	"github.com/Uhudsavasindankacanokcu2/unhack/internal/goast"
+	"github.com/Uhudsavasindankacanokcu2/unhack/internal/taint"
 )
 
 type rule struct {
@@ -178,12 +180,60 @@ func ScanDir(root string) ([]evidence.Finding, error) {
 	return findings, err
 }
 
-// ScanText evaluates all static code rules against a single named text buffer.
+// ScanText evaluates static, AST taint (Go), and lexical taint (JS/TS/Python) rules
+// against a single named text buffer.
 func ScanText(target, content string) []evidence.Finding {
+	low := strings.ToLower(target)
+	if strings.HasSuffix(low, ".go") {
+		var out []evidence.Finding
+		out = append(out, goast.AnalyzeFile(target, content)...)
+		// Still scan non-test Go files for hardcoded secret literals.
+		if !strings.HasSuffix(low, "_test.go") {
+			for i, line := range strings.Split(content, "\n") {
+				trimmed := strings.TrimSpace(line)
+				if trimmed == "" || len(trimmed) > 2000 || strings.HasPrefix(trimmed, "//") {
+					continue
+				}
+				for _, r := range rules {
+					if r.id != "code/hardcoded-secret" {
+						continue
+					}
+					if r.re.MatchString(line) {
+						snip := trimmed
+						if len(snip) > 160 {
+							snip = snip[:160] + "..."
+						}
+						out = append(out, evidence.Finding{
+							ID:       evidence.ComputeID(r.id, target, i+1, snip),
+							RuleID:   r.id,
+							Engine:   "code",
+							Severity: r.severity,
+							CWE:      r.cwe,
+							Title:    r.title,
+							Target:   target,
+							Line:     i + 1,
+							Snippet:  snip,
+							Proof:    snip,
+							FixHint:  r.fix,
+						})
+					}
+				}
+			}
+		}
+		return out
+	}
+
 	kind := classifyFile(target)
 	lines := strings.Split(content, "\n")
 	var out []evidence.Finding
 	seen := make(map[string]bool)
+
+	for _, tf := range taint.AnalyzeScript(target, content) {
+		if !seen[tf.ID] {
+			seen[tf.ID] = true
+			out = append(out, tf)
+		}
+	}
 
 	for i, line := range lines {
 		trimmed := strings.TrimSpace(line)
