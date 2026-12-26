@@ -15,13 +15,15 @@ func TestExtractPackagesAndOSVBatch(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "package-lock.json"), []byte(`{"packages":{"":{"name":"app"},"node_modules/lodash":{"version":"4.17.19"}}}`), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "Cargo.lock"), []byte("[[package]]\nname = \"serde\"\nversion = \"1.0.1\"\n"), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "requirements.txt"), []byte("flask==2.0.1\n# comment\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "uv.lock"), []byte("[[package]]\nname = \"myproj\"\nversion = \"0.1.0\"\nsource = { virtual = \".\" }\n\n[[package]]\nname = \"requests\"\nversion = \"2.31.0\"\n"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "poetry.lock"), []byte("[[package]]\nname = \"urllib3\"\nversion = \"2.0.7\"\n"), 0o600)
 
 	pkgs, err := ExtractPackages(dir)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(pkgs) != 4 {
-		t.Fatalf("expected 4 packages, got %+v", pkgs)
+	if len(pkgs) != 6 {
+		t.Fatalf("expected 6 packages (skipping virtual uv root), got %+v", pkgs)
 	}
 
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

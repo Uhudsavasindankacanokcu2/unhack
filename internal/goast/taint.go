@@ -5,64 +5,400 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/Uhudsavasindankacanokcu2/unhack/internal/evidence"
 )
 
-// AnalyzeFile parses Go source code with go/parser and runs intra-procedural
-// taint analysis plus structural hardening checks. Test files (*_test.go) are
-// skipped so local mock servers and test fixtures do not produce noise.
-func AnalyzeFile(target, src string) []evidence.Finding {
-	if strings.HasSuffix(strings.ToLower(target), "_test.go") {
-		return nil
-	}
-	fset := token.NewFileSet()
-	file, err := parser.ParseFile(fset, target, src, parser.SkipObjectResolution)
-	if err != nil {
-		return nil
-	}
-
-	usesMathRand := false
-	for _, imp := range file.Imports {
-		p := strings.Trim(imp.Path.Value, `"`)
-		if p == "math/rand" || p == "math/rand/v2" {
-			usesMathRand = true
-			break
-		}
-	}
-
-	var out []evidence.Finding
-	ast.Inspect(file, func(n ast.Node) bool {
-		switch fn := n.(type) {
-		case *ast.FuncDecl:
-			if fn.Body != nil {
-				out = append(out, analyzeFunc(target, fset, fn.Name.Name, fn.Type, fn.Body, usesMathRand)...)
-			}
-			return false
-		case *ast.FuncLit:
-			if fn.Body != nil {
-				out = append(out, analyzeFunc(target, fset, "", fn.Type, fn.Body, usesMathRand)...)
-			}
-			return false
-		}
-		return true
-	})
-	return out
+// SinkParamSpec describes a dangerous sink reachable from a function parameter.
+type SinkParamSpec struct {
+	RuleID     string
+	Severity   string
+	CWE        string
+	Title      string
+	SinkLabel  string
+	FixHint    string
+	IsPathSink bool
 }
 
-func analyzeFunc(target string, fset *token.FileSet, name string, ftype *ast.FuncType, body *ast.BlockStmt, usesMathRand bool) []evidence.Finding {
-	// Identify *http.Request parameter names.
-	reqParams := make(map[string]bool)
-	if ftype != nil && ftype.Params != nil {
-		for _, field := range ftype.Params.List {
-			if isHTTPRequestType(field.Type) {
-				for _, ident := range field.Names {
-					reqParams[ident.Name] = true
+// FuncSummary captures inter-procedural taint behavior for a package-local Go function.
+type FuncSummary struct {
+	ReturnsRequestTaint bool
+	SourceDesc          string
+	PathCleanReturn     bool
+	PassthroughParams   map[int]bool
+	SinkParams          map[int]SinkParamSpec
+}
+
+type parsedGoFile struct {
+	target       string
+	fset         *token.FileSet
+	file         *ast.File
+	usesMathRand bool
+}
+
+// AnalyzeFile parses a single Go source file and runs inter-procedural (within the file)
+// and intra-procedural taint analysis plus structural hardening checks.
+func AnalyzeFile(target, src string) []evidence.Finding {
+	res := AnalyzePackageFiles(map[string]string{target: src})
+	return res[target]
+}
+
+// AnalyzePackageFiles groups Go files by directory, builds two-pass inter-procedural
+// taint summaries for package-local helpers, and analyzes every function and closure.
+// Test files (*_test.go) are skipped so local mocks do not produce noise.
+func AnalyzePackageFiles(files map[string]string) map[string][]evidence.Finding {
+	byDir := make(map[string][]string)
+	for target := range files {
+		if strings.HasSuffix(strings.ToLower(target), "_test.go") {
+			continue
+		}
+		dir := filepath.ToSlash(filepath.Dir(target))
+		byDir[dir] = append(byDir[dir], target)
+	}
+
+	out := make(map[string][]evidence.Finding, len(files))
+	for _, targets := range byDir {
+		sort.Strings(targets)
+		var parsed []parsedGoFile
+		for _, target := range targets {
+			fset := token.NewFileSet()
+			file, err := parser.ParseFile(fset, target, files[target], parser.SkipObjectResolution)
+			if err != nil {
+				continue
+			}
+			usesMathRand := false
+			for _, imp := range file.Imports {
+				p := strings.Trim(imp.Path.Value, `"`)
+				if p == "math/rand" || p == "math/rand/v2" {
+					usesMathRand = true
+					break
+				}
+			}
+			parsed = append(parsed, parsedGoFile{
+				target:       target,
+				fset:         fset,
+				file:         file,
+				usesMathRand: usesMathRand,
+			})
+		}
+
+		// Pass 1: build package-local function summaries (2 rounds for helper chains).
+		summaries := make(map[string]*FuncSummary)
+		for round := 0; round < 2; round++ {
+			for _, pf := range parsed {
+				for _, decl := range pf.file.Decls {
+					fn, ok := decl.(*ast.FuncDecl)
+					if !ok || fn.Body == nil || fn.Recv != nil {
+						continue
+					}
+					sum := summarizeFunc(fn, pf.fset, summaries)
+					if sum != nil {
+						summaries[fn.Name.Name] = sum
+					}
 				}
 			}
 		}
+
+		// Pass 2: analyze each function and closure using package summaries.
+		for _, pf := range parsed {
+			var fileFindings []evidence.Finding
+			ast.Inspect(pf.file, func(n ast.Node) bool {
+				switch fn := n.(type) {
+				case *ast.FuncDecl:
+					if fn.Body != nil {
+						fileFindings = append(fileFindings, analyzeFunc(pf.target, pf.fset, fn.Name.Name, fn.Type, fn.Body, pf.usesMathRand, summaries)...)
+					}
+					return false
+				case *ast.FuncLit:
+					if fn.Body != nil {
+						fileFindings = append(fileFindings, analyzeFunc(pf.target, pf.fset, "", fn.Type, fn.Body, pf.usesMathRand, summaries)...)
+					}
+					return false
+				}
+				return true
+			})
+			if len(fileFindings) > 0 {
+				out[pf.target] = fileFindings
+			}
+		}
 	}
+	return out
+}
+
+func paramNamesByIndex(ftype *ast.FuncType) ([]string, map[string]int, map[string]bool) {
+	var ordered []string
+	idxByName := make(map[string]int)
+	reqParams := make(map[string]bool)
+	if ftype == nil || ftype.Params == nil {
+		return ordered, idxByName, reqParams
+	}
+	idx := 0
+	for _, field := range ftype.Params.List {
+		isReq := isHTTPRequestType(field.Type)
+		if len(field.Names) == 0 {
+			ordered = append(ordered, "")
+			idx++
+			continue
+		}
+		for _, ident := range field.Names {
+			ordered = append(ordered, ident.Name)
+			if ident.Name != "_" {
+				idxByName[ident.Name] = idx
+				if isReq {
+					reqParams[ident.Name] = true
+				}
+			}
+			idx++
+		}
+	}
+	return ordered, idxByName, reqParams
+}
+
+func summarizeFunc(fn *ast.FuncDecl, fset *token.FileSet, existing map[string]*FuncSummary) *FuncSummary {
+	_, idxByName, reqParams := paramNamesByIndex(fn.Type)
+	posLine := func(p token.Pos) int { return fset.Position(p).Line }
+	hasPathGuard := blockHasPathGuard(fn.Body)
+
+	sum := &FuncSummary{
+		PassthroughParams: make(map[int]bool),
+		SinkParams:        make(map[int]SinkParamSpec),
+	}
+
+	// Track request taint and per-parameter taint independently.
+	reqTainted := make(map[string]string)
+	paramTainted := make(map[string]int) // local var -> originating param index
+	pathClean := make(map[string]bool)
+	for name, idx := range idxByName {
+		if !reqParams[name] {
+			paramTainted[name] = idx
+		}
+	}
+
+	exprParamIdx := func(e ast.Expr) (int, bool) {
+		found := -1
+		ast.Inspect(e, func(n ast.Node) bool {
+			if found >= 0 {
+				return false
+			}
+			switch x := n.(type) {
+			case *ast.CallExpr:
+				if isNumericSanitizer(x) {
+					return false
+				}
+				if id, ok := x.Fun.(*ast.Ident); ok {
+					if cs, ok := existing[id.Name]; ok && cs != nil {
+						for argIdx, arg := range x.Args {
+							if cs.PassthroughParams[argIdx] {
+								// check if arg references a tracked param
+								ast.Inspect(arg, func(sub ast.Node) bool {
+									if found >= 0 {
+										return false
+									}
+									if sid, ok := sub.(*ast.Ident); ok {
+										if pi, ok := paramTainted[sid.Name]; ok {
+											found = pi
+											return false
+										}
+									}
+									return true
+								})
+							}
+						}
+						return false
+					}
+				}
+			case *ast.Ident:
+				if pi, ok := paramTainted[x.Name]; ok {
+					found = pi
+					return false
+				}
+			}
+			return true
+		})
+		return found, found >= 0
+	}
+
+	ast.Inspect(fn.Body, func(n ast.Node) bool {
+		switch stmt := n.(type) {
+		case *ast.AssignStmt:
+			for i, rhs := range stmt.Rhs {
+				if i >= len(stmt.Lhs) {
+					break
+				}
+				lhsIdent, ok := stmt.Lhs[i].(*ast.Ident)
+				if !ok || lhsIdent.Name == "_" {
+					continue
+				}
+				if isNumericSanitizer(rhs) {
+					delete(reqTainted, lhsIdent.Name)
+					delete(paramTainted, lhsIdent.Name)
+					delete(pathClean, lhsIdent.Name)
+					continue
+				}
+				if isPathCleanExpr(rhs, existing) {
+					pathClean[lhsIdent.Name] = true
+				}
+				if prov := exprTaint(rhs, reqParams, reqTainted, posLine(rhs.Pos()), existing); prov != "" {
+					reqTainted[lhsIdent.Name] = prov
+				} else if stmt.Tok == token.DEFINE || stmt.Tok == token.ASSIGN {
+					delete(reqTainted, lhsIdent.Name)
+				}
+				if pi, ok := exprParamIdx(rhs); ok {
+					paramTainted[lhsIdent.Name] = pi
+				} else if stmt.Tok == token.DEFINE || stmt.Tok == token.ASSIGN {
+					delete(paramTainted, lhsIdent.Name)
+				}
+			}
+
+		case *ast.ReturnStmt:
+			for _, res := range stmt.Results {
+				if isNumericSanitizer(res) {
+					continue
+				}
+				if isPathCleanExpr(res, existing) {
+					sum.PathCleanReturn = true
+				}
+				if id, ok := res.(*ast.Ident); ok && pathClean[id.Name] {
+					sum.PathCleanReturn = true
+				}
+				if prov := exprTaint(res, reqParams, reqTainted, posLine(res.Pos()), existing); prov != "" {
+					sum.ReturnsRequestTaint = true
+					sum.SourceDesc = fmt.Sprintf("%s() returns %s", fn.Name.Name, prov)
+				}
+				if pi, ok := exprParamIdx(res); ok {
+					sum.PassthroughParams[pi] = true
+				}
+			}
+
+		case *ast.CallExpr:
+			pkg, fnName := callTarget(stmt)
+
+			// Direct SQL sink on parameter.
+			if isSQLSink(fnName) && len(stmt.Args) > 0 {
+				argIdx := 0
+				if strings.HasSuffix(fnName, "Context") && len(stmt.Args) > 1 {
+					argIdx = 1
+				}
+				if pi, ok := exprParamIdx(stmt.Args[argIdx]); ok {
+					sum.SinkParams[pi] = SinkParamSpec{
+						RuleID:    "ast/go-sqli-taint",
+						Severity:  "critical",
+						CWE:       "CWE-89",
+						Title:     "Tainted HTTP input flows into SQL " + fnName + " via " + fn.Name.Name,
+						SinkLabel: fmt.Sprintf("%s(...) at L%d", fnName, posLine(stmt.Pos())),
+						FixHint:   "Pass SQL with bound placeholders ($1 / ?) and input as separate query arguments.",
+					}
+				}
+			}
+
+			// Direct shell/command sink on parameter.
+			if pkg == "exec" && (fnName == "Command" || fnName == "CommandContext") && len(stmt.Args) > 0 {
+				argIdx := 0
+				if fnName == "CommandContext" && len(stmt.Args) > 1 {
+					argIdx = 1
+				}
+				if pi, ok := exprParamIdx(stmt.Args[argIdx]); ok {
+					sum.SinkParams[pi] = SinkParamSpec{
+						RuleID:    "ast/go-cmdi-taint",
+						Severity:  "critical",
+						CWE:       "CWE-78",
+						Title:     "Tainted HTTP input flows into exec." + fnName + " via " + fn.Name.Name,
+						SinkLabel: fmt.Sprintf("exec.%s(...) at L%d", fnName, posLine(stmt.Pos())),
+						FixHint:   "Allowlist executable names and pass arguments as separate slice elements.",
+					}
+				} else if isShellDashC(stmt.Args[argIdx:]) && len(stmt.Args) > argIdx+2 {
+					if pi, ok := exprParamIdx(stmt.Args[argIdx+2]); ok {
+						sum.SinkParams[pi] = SinkParamSpec{
+							RuleID:    "ast/go-cmdi-taint",
+							Severity:  "critical",
+							CWE:       "CWE-78",
+							Title:     "Tainted HTTP input flows into shell -c via " + fn.Name.Name,
+							SinkLabel: fmt.Sprintf("sh -c at L%d", posLine(stmt.Pos())),
+							FixHint:   "Execute the binary directly via exec.Command(bin, arg1, arg2) without a shell.",
+						}
+					}
+				}
+			}
+
+			// Direct path traversal sink on parameter.
+			if !hasPathGuard && isPathSink(pkg, fnName) && len(stmt.Args) > 0 {
+				argIdx := 0
+				if pkg == "http" && fnName == "ServeFile" && len(stmt.Args) >= 3 {
+					argIdx = 2
+				}
+				arg := stmt.Args[argIdx]
+				cleanArg := isPathCleanExpr(arg, existing)
+				if id, ok := arg.(*ast.Ident); ok && pathClean[id.Name] {
+					cleanArg = true
+				}
+				if !cleanArg {
+					if pi, ok := exprParamIdx(arg); ok {
+						sum.SinkParams[pi] = SinkParamSpec{
+							RuleID:     "ast/go-pathtraversal-taint",
+							Severity:   "high",
+							CWE:        "CWE-22",
+							Title:      fmt.Sprintf("Tainted HTTP input flows into %s.%s via %s", pkg, fnName, fn.Name.Name),
+							SinkLabel:  fmt.Sprintf("%s.%s(...) at L%d", pkg, fnName, posLine(stmt.Pos())),
+							FixHint:    "Clean the path, take filepath.Base or verify containment with filepath.Rel / strings.HasPrefix.",
+							IsPathSink: true,
+						}
+					}
+				}
+			}
+
+			// Direct SSRF sink on parameter.
+			if pkg == "http" && (fnName == "Get" || fnName == "Post" || fnName == "Head" || fnName == "NewRequest" || fnName == "NewRequestWithContext") {
+				argIdx := 0
+				if fnName == "NewRequest" && len(stmt.Args) >= 2 {
+					argIdx = 1
+				} else if fnName == "NewRequestWithContext" && len(stmt.Args) >= 3 {
+					argIdx = 2
+				}
+				if argIdx < len(stmt.Args) {
+					if pi, ok := exprParamIdx(stmt.Args[argIdx]); ok {
+						sum.SinkParams[pi] = SinkParamSpec{
+							RuleID:    "ast/go-ssrf-taint",
+							Severity:  "high",
+							CWE:       "CWE-918",
+							Title:     fmt.Sprintf("Tainted HTTP input flows into http.%s via %s", fnName, fn.Name.Name),
+							SinkLabel: fmt.Sprintf("http.%s(...) at L%d", fnName, posLine(stmt.Pos())),
+							FixHint:   "Validate scheme and host against an explicit allowlist and block private IP ranges.",
+						}
+					}
+				}
+			}
+
+			// Transitive helper sink forwarding (round 2).
+			if id, ok := stmt.Fun.(*ast.Ident); ok && id.Name != fn.Name.Name {
+				if callee, ok := existing[id.Name]; ok && callee != nil {
+					for argIdx, spec := range callee.SinkParams {
+						if argIdx >= len(stmt.Args) {
+							continue
+						}
+						if spec.IsPathSink && (hasPathGuard || isPathCleanExpr(stmt.Args[argIdx], existing)) {
+							continue
+						}
+						if pi, ok := exprParamIdx(stmt.Args[argIdx]); ok {
+							sum.SinkParams[pi] = spec
+						}
+					}
+				}
+			}
+		}
+		return true
+	})
+
+	if !sum.ReturnsRequestTaint && !sum.PathCleanReturn && len(sum.PassthroughParams) == 0 && len(sum.SinkParams) == 0 {
+		return nil
+	}
+	return sum
+}
+
+func analyzeFunc(target string, fset *token.FileSet, name string, ftype *ast.FuncType, body *ast.BlockStmt, usesMathRand bool, summaries map[string]*FuncSummary) []evidence.Finding {
+	_, _, reqParams := paramNamesByIndex(ftype)
 
 	hasPathGuard := blockHasPathGuard(body)
 	tainted := make(map[string]string)     // var -> provenance string
@@ -98,17 +434,15 @@ func analyzeFunc(target string, fset *token.FileSet, name string, ftype *ast.Fun
 				if !ok || lhsIdent.Name == "_" {
 					continue
 				}
-				// Numeric sanitizer clears taint.
 				if isNumericSanitizer(rhs) {
 					delete(tainted, lhsIdent.Name)
 					delete(pathClean, lhsIdent.Name)
 					continue
 				}
-				// filepath.Base clears path-traversal risk.
-				if isCallNamed(rhs, "filepath", "Base") || isCallNamed(rhs, "path", "Base") {
+				if isPathCleanExpr(rhs, summaries) {
 					pathClean[lhsIdent.Name] = true
 				}
-				if prov := exprTaint(rhs, reqParams, tainted, posLine(rhs.Pos())); prov != "" {
+				if prov := exprTaint(rhs, reqParams, tainted, posLine(rhs.Pos()), summaries); prov != "" {
 					tainted[lhsIdent.Name] = fmt.Sprintf("%s -> %s (L%d)", prov, lhsIdent.Name, posLine(stmt.Pos()))
 				} else if stmt.Tok == token.DEFINE || stmt.Tok == token.ASSIGN {
 					delete(tainted, lhsIdent.Name)
@@ -155,6 +489,31 @@ func analyzeFunc(target string, fset *token.FileSet, name string, ftype *ast.Fun
 		case *ast.CallExpr:
 			pkg, fnName := callTarget(stmt)
 
+			// Inter-procedural sink helper call in same package.
+			if id, ok := stmt.Fun.(*ast.Ident); ok && id.Name != name {
+				if callee, ok := summaries[id.Name]; ok && callee != nil {
+					for argIdx, spec := range callee.SinkParams {
+						if argIdx >= len(stmt.Args) {
+							continue
+						}
+						arg := stmt.Args[argIdx]
+						if spec.IsPathSink {
+							if hasPathGuard || isPathCleanExpr(arg, summaries) {
+								continue
+							}
+							if aid, ok := arg.(*ast.Ident); ok && pathClean[aid.Name] {
+								continue
+							}
+						}
+						if prov := exprTaint(arg, reqParams, tainted, posLine(stmt.Pos()), summaries); prov != "" {
+							add(spec.RuleID, spec.Severity, spec.CWE, spec.Title, stmt.Pos(),
+								fmt.Sprintf("%s -> %s(arg %d) -> %s", prov, id.Name, argIdx, spec.SinkLabel),
+								spec.FixHint)
+						}
+					}
+				}
+			}
+
 			// JWT ParseUnverified skips signature verification.
 			if fnName == "ParseUnverified" {
 				add("ast/go-jwt-unverified", "high", "CWE-347",
@@ -185,7 +544,7 @@ func analyzeFunc(target string, fset *token.FileSet, name string, ftype *ast.Fun
 				if strings.HasSuffix(fnName, "Context") && len(stmt.Args) > 1 {
 					argIdx = 1
 				}
-				if prov := exprTaint(stmt.Args[argIdx], reqParams, tainted, posLine(stmt.Pos())); prov != "" {
+				if prov := exprTaint(stmt.Args[argIdx], reqParams, tainted, posLine(stmt.Pos()), summaries); prov != "" {
 					add("ast/go-sqli-taint", "critical", "CWE-89",
 						"Tainted HTTP input flows into SQL "+fnName, stmt.Pos(),
 						fmt.Sprintf("%s -> %s(...) at L%d", prov, fnName, posLine(stmt.Pos())),
@@ -200,13 +559,13 @@ func analyzeFunc(target string, fset *token.FileSet, name string, ftype *ast.Fun
 					argIdx = 1
 				}
 				cmdArg := stmt.Args[argIdx]
-				if prov := exprTaint(cmdArg, reqParams, tainted, posLine(stmt.Pos())); prov != "" {
+				if prov := exprTaint(cmdArg, reqParams, tainted, posLine(stmt.Pos()), summaries); prov != "" {
 					add("ast/go-cmdi-taint", "critical", "CWE-78",
 						"Tainted HTTP input flows into exec."+fnName+" executable", stmt.Pos(),
 						fmt.Sprintf("%s -> exec.%s(...) at L%d", prov, fnName, posLine(stmt.Pos())),
 						"Allowlist executable names and pass arguments as separate slice elements.")
 				} else if isShellDashC(stmt.Args[argIdx:]) && len(stmt.Args) > argIdx+2 {
-					if prov := exprTaint(stmt.Args[argIdx+2], reqParams, tainted, posLine(stmt.Pos())); prov != "" {
+					if prov := exprTaint(stmt.Args[argIdx+2], reqParams, tainted, posLine(stmt.Pos()), summaries); prov != "" {
 						add("ast/go-cmdi-taint", "critical", "CWE-78",
 							"Tainted HTTP input flows into shell -c command string", stmt.Pos(),
 							fmt.Sprintf("%s -> sh -c at L%d", prov, posLine(stmt.Pos())),
@@ -225,10 +584,10 @@ func analyzeFunc(target string, fset *token.FileSet, name string, ftype *ast.Fun
 				if ident, ok := arg.(*ast.Ident); ok && pathClean[ident.Name] {
 					break
 				}
-				if isCallNamed(arg, "filepath", "Base") || isCallNamed(arg, "path", "Base") {
+				if isPathCleanExpr(arg, summaries) {
 					break
 				}
-				if prov := exprTaint(arg, reqParams, tainted, posLine(stmt.Pos())); prov != "" {
+				if prov := exprTaint(arg, reqParams, tainted, posLine(stmt.Pos()), summaries); prov != "" {
 					add("ast/go-pathtraversal-taint", "high", "CWE-22",
 						fmt.Sprintf("Tainted HTTP input flows into %s.%s without containment check", pkg, fnName), stmt.Pos(),
 						fmt.Sprintf("%s -> %s.%s(...) at L%d", prov, pkg, fnName, posLine(stmt.Pos())),
@@ -245,7 +604,7 @@ func analyzeFunc(target string, fset *token.FileSet, name string, ftype *ast.Fun
 					argIdx = 2
 				}
 				if argIdx < len(stmt.Args) {
-					if prov := exprTaint(stmt.Args[argIdx], reqParams, tainted, posLine(stmt.Pos())); prov != "" {
+					if prov := exprTaint(stmt.Args[argIdx], reqParams, tainted, posLine(stmt.Pos()), summaries); prov != "" {
 						add("ast/go-ssrf-taint", "high", "CWE-918",
 							fmt.Sprintf("Tainted HTTP input flows into http.%s URL", fnName), stmt.Pos(),
 							fmt.Sprintf("%s -> http.%s(...) at L%d", prov, fnName, posLine(stmt.Pos())),
@@ -256,7 +615,7 @@ func analyzeFunc(target string, fset *token.FileSet, name string, ftype *ast.Fun
 
 			// Open redirect sink.
 			if pkg == "http" && fnName == "Redirect" && len(stmt.Args) >= 3 {
-				if prov := exprTaint(stmt.Args[2], reqParams, tainted, posLine(stmt.Pos())); prov != "" {
+				if prov := exprTaint(stmt.Args[2], reqParams, tainted, posLine(stmt.Pos()), summaries); prov != "" {
 					add("ast/go-open-redirect-taint", "medium", "CWE-601",
 						"Tainted HTTP input flows into http.Redirect target", stmt.Pos(),
 						fmt.Sprintf("%s -> http.Redirect(...) at L%d", prov, posLine(stmt.Pos())),
@@ -269,21 +628,21 @@ func analyzeFunc(target string, fset *token.FileSet, name string, ftype *ast.Fun
 	return out
 }
 
-func exprTaint(e ast.Expr, reqParams map[string]bool, tainted map[string]string, line int) string {
+func exprTaint(e ast.Expr, reqParams map[string]bool, tainted map[string]string, line int, summaries map[string]*FuncSummary) string {
 	switch x := e.(type) {
 	case *ast.Ident:
 		if p, ok := tainted[x.Name]; ok {
 			return p
 		}
 	case *ast.BinaryExpr:
-		if p := exprTaint(x.X, reqParams, tainted, line); p != "" {
+		if p := exprTaint(x.X, reqParams, tainted, line, summaries); p != "" {
 			return p
 		}
-		if p := exprTaint(x.Y, reqParams, tainted, line); p != "" {
+		if p := exprTaint(x.Y, reqParams, tainted, line, summaries); p != "" {
 			return p
 		}
 	case *ast.ParenExpr:
-		return exprTaint(x.X, reqParams, tainted, line)
+		return exprTaint(x.X, reqParams, tainted, line, summaries)
 	case *ast.SelectorExpr:
 		if root, ok := x.X.(*ast.Ident); ok && reqParams[root.Name] {
 			switch x.Sel.Name {
@@ -291,37 +650,69 @@ func exprTaint(e ast.Expr, reqParams map[string]bool, tainted map[string]string,
 				return fmt.Sprintf("%s.%s (L%d)", root.Name, x.Sel.Name, line)
 			}
 		}
-		return exprTaint(x.X, reqParams, tainted, line)
+		return exprTaint(x.X, reqParams, tainted, line, summaries)
 	case *ast.CallExpr:
 		if isNumericSanitizer(x) {
 			return ""
 		}
 		if sel, ok := x.Fun.(*ast.SelectorExpr); ok {
-			// Direct *http.Request methods.
 			if root, ok := sel.X.(*ast.Ident); ok && reqParams[root.Name] {
 				switch sel.Sel.Name {
 				case "FormValue", "PostFormValue", "PathValue", "Cookie", "UserAgent", "Referer":
 					return fmt.Sprintf("%s.%s() (L%d)", root.Name, sel.Sel.Name, line)
 				}
 			}
-			// Chained r.URL.Query().Get(...) / r.Header.Get(...)
-			if p := exprTaint(sel.X, reqParams, tainted, line); p != "" {
+			if p := exprTaint(sel.X, reqParams, tainted, line, summaries); p != "" {
 				return p
 			}
-			if sel.Sel.Name == "Sprintf" || sel.Sel.Name == "Join" || sel.Sel.Name == "NewBufferString" || sel.Sel.Name == "Clean" {
+			if sel.Sel.Name == "Sprintf" || sel.Sel.Name == "Join" || sel.Sel.Name == "NewBufferString" || sel.Sel.Name == "Clean" || sel.Sel.Name == "TrimSpace" || sel.Sel.Name == "ToLower" || sel.Sel.Name == "ToUpper" {
 				for _, arg := range x.Args {
-					if p := exprTaint(arg, reqParams, tainted, line); p != "" {
+					if p := exprTaint(arg, reqParams, tainted, line, summaries); p != "" {
 						return p
 					}
 				}
 			}
 		}
-		// string(tainted) conversion.
-		if id, ok := x.Fun.(*ast.Ident); ok && (id.Name == "string" || id.Name == "TrimSpace") && len(x.Args) == 1 {
-			return exprTaint(x.Args[0], reqParams, tainted, line)
+		if id, ok := x.Fun.(*ast.Ident); ok {
+			if (id.Name == "string" || id.Name == "TrimSpace") && len(x.Args) == 1 {
+				return exprTaint(x.Args[0], reqParams, tainted, line, summaries)
+			}
+			if sum, ok := summaries[id.Name]; ok && sum != nil {
+				if sum.ReturnsRequestTaint {
+					for _, arg := range x.Args {
+						if aid, ok := arg.(*ast.Ident); ok && reqParams[aid.Name] {
+							if sum.SourceDesc != "" {
+								return sum.SourceDesc
+							}
+							return fmt.Sprintf("%s(%s) (L%d)", id.Name, aid.Name, line)
+						}
+					}
+				}
+				for argIdx := range sum.PassthroughParams {
+					if argIdx < len(x.Args) {
+						if p := exprTaint(x.Args[argIdx], reqParams, tainted, line, summaries); p != "" {
+							return fmt.Sprintf("%s -> %s()", p, id.Name)
+						}
+					}
+				}
+			}
 		}
 	}
 	return ""
+}
+
+func isPathCleanExpr(e ast.Expr, summaries map[string]*FuncSummary) bool {
+	if isCallNamed(e, "filepath", "Base") || isCallNamed(e, "path", "Base") {
+		return true
+	}
+	if c, ok := e.(*ast.CallExpr); ok {
+		if id, ok := c.Fun.(*ast.Ident); ok {
+			if sum, ok := summaries[id.Name]; ok && sum != nil && sum.PathCleanReturn {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func isHTTPRequestType(e ast.Expr) bool {

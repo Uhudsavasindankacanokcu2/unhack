@@ -75,9 +75,9 @@ Bare `// unhack:ignore ast/go-tls-insecure` comments without a reason are reject
 
 ## Analyzers
 
-- **`code`** (`internal/goast`, `internal/taint`, `internal/codeaudit`): `go/parser` + `go/ast` intra-procedural HTTP taint for Go (`SQLi`, `CMDi`, path traversal including `os.OpenFile` and `http.ServeFile`, `SSRF`, open redirect) with `strconv` / `filepath.Base` / `HasPrefix` sanitizer tracking; structural checks for missing `http.Server` header timeouts, `InsecureSkipVerify: true`, `.ParseUnverified(` JWT decoding (CWE-347), and `math/rand` inside key/token generators. Test files (`*_test.go`) are skipped. Non-Go coverage includes multi-line lexical taint for JS/TS and Python, hardcoded secret literals, GitHub Actions script interpolation, and Dockerfile `curl | sh`.
-- **`deps`** (`internal/depsaudit`): inspects `package.json` lifecycle scripts, unpinned third-party GitHub Actions, plaintext `http://` dependency URLs, and wildcard versions. Offline by default; `--osv` extracts pinned versions from `go.mod`, `package-lock.json`, `Cargo.lock`, and `requirements.txt` and posts one batch query to `api.osv.dev`.
-- **`http`** (`internal/httpcheck`): read-only posture checks restricted to loopback and RFC1918 targets unless `--allow-external` is set explicitly. Covers missing security headers, arbitrary CORS reflection with credentials, cookie flags, exposed `/.env`, `/.git/HEAD`, `/debug/pprof/`, `/server-status`, JWT `alg=none`, and two-credential differential auth.
+- **`code`** (`internal/goast`, `internal/taint`, `internal/codeaudit`): two-pass package-level Go `go/parser` + `go/ast` inter-procedural HTTP taint (`SQLi`, `CMDi`, path traversal including `os.OpenFile` and `http.ServeFile`, `SSRF`, open redirect) across same-package source, passthrough, sanitizer (`filepath.Base`), and sink helpers; structural checks for missing `http.Server` header timeouts, `InsecureSkipVerify: true`, `.ParseUnverified(` JWT decoding (CWE-347), and `math/rand` inside key/token generators. Test files (`*_test.go`) are skipped. Non-Go coverage includes multi-line lexical taint for JS/TS and Python, hardcoded secret literals, GitHub Actions script interpolation, and Dockerfile `curl | sh`.
+- **`deps`** (`internal/depsaudit`): inspects `package.json` lifecycle scripts, unpinned third-party GitHub Actions, plaintext `http://` dependency URLs, and wildcard versions. Offline by default; `--osv` extracts pinned versions from `go.mod`, `package-lock.json`, `Cargo.lock`, `requirements.txt`, `uv.lock`, and `poetry.lock` and posts one batch query to `api.osv.dev`.
+- **`http`** (`internal/httpcheck`): read-only posture checks restricted to loopback and RFC1918 targets unless `--allow-external` is set explicitly. Covers missing security headers, arbitrary CORS reflection with credentials, cookie flags, exposed `/.env`, `/.git/HEAD`, `/debug/pprof/`, `/server-status`, GraphQL schema introspection (`POST /graphql`), unhandled stack-trace disclosure, JWT `alg=none`, and two-credential differential auth.
 - **`attest`** (`internal/attest`): `crypto/ed25519` signing and verification for `VerificationReport` JSON.
 
 ## MCP & editor manifests
@@ -98,7 +98,7 @@ Bare `// unhack:ignore ast/go-tls-insecure` comments without a reason are reject
 ## GitHub Action
 
 ```yaml
-- uses: Uhudsavasindankacanokcu2/unhack@v1.2.0
+- uses: Uhudsavasindankacanokcu2/unhack@v1.3.0
   with:
     path: .
     format: sarif

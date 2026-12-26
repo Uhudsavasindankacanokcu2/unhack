@@ -143,6 +143,7 @@ func ScanDir(root string) ([]evidence.Finding, error) {
 	}
 
 	var findings []evidence.Finding
+	goFiles := make(map[string]string)
 	scanned := 0
 	err = filepath.WalkDir(root, func(path string, d fs.DirEntry, werr error) error {
 		if werr != nil {
@@ -177,10 +178,60 @@ func ScanDir(root string) ([]evidence.Finding, error) {
 			return nil
 		}
 		scanned++
+		if strings.HasSuffix(strings.ToLower(rel), ".go") {
+			goFiles[rel] = string(raw)
+			return nil
+		}
 		findings = append(findings, ScanText(rel, string(raw))...)
 		return nil
 	})
+	if len(goFiles) > 0 {
+		pkgFindings := goast.AnalyzePackageFiles(goFiles)
+		for rel, src := range goFiles {
+			perFile := append([]evidence.Finding{}, pkgFindings[rel]...)
+			perFile = append(perFile, scanGoSecrets(rel, src)...)
+			findings = append(findings, applyInlineIgnores(src, perFile)...)
+		}
+	}
 	return findings, err
+}
+
+func scanGoSecrets(target, content string) []evidence.Finding {
+	if strings.HasSuffix(strings.ToLower(target), "_test.go") {
+		return nil
+	}
+	var out []evidence.Finding
+	for i, line := range strings.Split(content, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || len(trimmed) > 2000 || strings.HasPrefix(trimmed, "//") {
+			continue
+		}
+		for _, r := range rules {
+			if r.id != "code/hardcoded-secret" {
+				continue
+			}
+			if r.re.MatchString(line) {
+				snip := trimmed
+				if len(snip) > 160 {
+					snip = snip[:160] + "..."
+				}
+				out = append(out, evidence.Finding{
+					ID:       evidence.ComputeID(r.id, target, i+1, snip),
+					RuleID:   r.id,
+					Engine:   "code",
+					Severity: r.severity,
+					CWE:      r.cwe,
+					Title:    r.title,
+					Target:   target,
+					Line:     i + 1,
+					Snippet:  snip,
+					Proof:    snip,
+					FixHint:  r.fix,
+				})
+			}
+		}
+	}
+	return out
 }
 
 // ScanText evaluates static, AST taint (Go), and lexical taint (JS/TS/Python) rules
@@ -188,41 +239,8 @@ func ScanDir(root string) ([]evidence.Finding, error) {
 func ScanText(target, content string) []evidence.Finding {
 	low := strings.ToLower(target)
 	if strings.HasSuffix(low, ".go") {
-		var out []evidence.Finding
-		out = append(out, goast.AnalyzeFile(target, content)...)
-		// Still scan non-test Go files for hardcoded secret literals.
-		if !strings.HasSuffix(low, "_test.go") {
-			for i, line := range strings.Split(content, "\n") {
-				trimmed := strings.TrimSpace(line)
-				if trimmed == "" || len(trimmed) > 2000 || strings.HasPrefix(trimmed, "//") {
-					continue
-				}
-				for _, r := range rules {
-					if r.id != "code/hardcoded-secret" {
-						continue
-					}
-					if r.re.MatchString(line) {
-						snip := trimmed
-						if len(snip) > 160 {
-							snip = snip[:160] + "..."
-						}
-						out = append(out, evidence.Finding{
-							ID:       evidence.ComputeID(r.id, target, i+1, snip),
-							RuleID:   r.id,
-							Engine:   "code",
-							Severity: r.severity,
-							CWE:      r.cwe,
-							Title:    r.title,
-							Target:   target,
-							Line:     i + 1,
-							Snippet:  snip,
-							Proof:    snip,
-							FixHint:  r.fix,
-						})
-					}
-				}
-			}
-		}
+		out := append([]evidence.Finding{}, goast.AnalyzeFile(target, content)...)
+		out = append(out, scanGoSecrets(target, content)...)
 		return applyInlineIgnores(content, out)
 	}
 

@@ -91,3 +91,59 @@ func safeHandler(db *sql.DB, base string, r *http.Request) {
 		t.Fatalf("expected test file to be skipped, got %+v", got)
 	}
 }
+
+func TestGoASTInterProceduralPackageSummaries(t *testing.T) {
+	helpers := `package api
+import (
+	"database/sql"
+	"net/http"
+	"path/filepath"
+	"strings"
+)
+func extractUser(r *http.Request) string {
+	return r.URL.Query().Get("user")
+}
+func normalize(v string) string {
+	return strings.TrimSpace(v)
+}
+func safeBase(v string) string {
+	return filepath.Base(v)
+}
+func runRawSQL(db *sql.DB, query string) {
+	_, _ = db.Query(query)
+}
+`
+	handlers := `package api
+import (
+	"database/sql"
+	"net/http"
+	"os"
+)
+func showUser(db *sql.DB, w http.ResponseWriter, r *http.Request) {
+	raw := extractUser(r)
+	clean := normalize(raw)
+	runRawSQL(db, "SELECT * FROM users WHERE name = '"+clean+"'")
+
+	// Sanitized helper must not trigger path traversal.
+	fname := safeBase(r.URL.Query().Get("f"))
+	_, _ = os.ReadFile(fname)
+}
+`
+	res := AnalyzePackageFiles(map[string]string{
+		"pkg/api/helpers.go":  helpers,
+		"pkg/api/handlers.go": handlers,
+	})
+	hFindings := res["pkg/api/handlers.go"]
+	foundSQLi := false
+	for _, f := range hFindings {
+		if f.RuleID == "ast/go-sqli-taint" {
+			foundSQLi = true
+		}
+		if f.RuleID == "ast/go-pathtraversal-taint" {
+			t.Fatalf("unexpected path traversal on safeBase helper: %+v", f)
+		}
+	}
+	if !foundSQLi {
+		t.Fatalf("expected inter-procedural ast/go-sqli-taint in handlers.go, got %+v", res)
+	}
+}

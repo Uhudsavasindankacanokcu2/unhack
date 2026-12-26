@@ -57,7 +57,11 @@ func ExtractPackages(root string) ([]Package, error) {
 			}
 		case "cargo.lock":
 			if raw, err := os.ReadFile(path); err == nil {
-				pkgs = append(pkgs, parseCargoLock(rel, string(raw))...)
+				pkgs = append(pkgs, parseTOMLPackageLock(rel, string(raw), "crates.io")...)
+			}
+		case "uv.lock", "poetry.lock":
+			if raw, err := os.ReadFile(path); err == nil {
+				pkgs = append(pkgs, parseTOMLPackageLock(rel, string(raw), "PyPI")...)
 			}
 		case "requirements.txt":
 			if raw, err := os.ReadFile(path); err == nil {
@@ -125,14 +129,15 @@ func parsePackageLock(rel string, raw []byte) []Package {
 	return out
 }
 
-func parseCargoLock(rel, content string) []Package {
+func parseTOMLPackageLock(rel, content, ecosystem string) []Package {
 	var out []Package
 	var curName, curVer string
+	skip := false
 	flush := func() {
-		if curName != "" && curVer != "" {
-			out = append(out, Package{Ecosystem: "crates.io", Name: curName, Version: curVer, Source: rel})
+		if !skip && curName != "" && curVer != "" {
+			out = append(out, Package{Ecosystem: ecosystem, Name: curName, Version: curVer, Source: rel})
 		}
-		curName, curVer = "", ""
+		curName, curVer, skip = "", "", false
 	}
 	for _, line := range strings.Split(content, "\n") {
 		t := strings.TrimSpace(line)
@@ -140,10 +145,15 @@ func parseCargoLock(rel, content string) []Package {
 			flush()
 			continue
 		}
+		if strings.HasPrefix(t, "[") && t != "[[package]]" {
+			continue
+		}
 		if strings.HasPrefix(t, "name = ") {
-			curName = strings.Trim(strings.TrimPrefix(t, "name = "), `"`)
+			curName = strings.Trim(strings.TrimPrefix(t, "name = "), `"'`)
 		} else if strings.HasPrefix(t, "version = ") {
-			curVer = strings.Trim(strings.TrimPrefix(t, "version = "), `"`)
+			curVer = strings.Trim(strings.TrimPrefix(t, "version = "), `"'`)
+		} else if strings.HasPrefix(t, "source = ") && (strings.Contains(t, "virtual") || strings.Contains(t, "editable")) {
+			skip = true
 		}
 	}
 	flush()

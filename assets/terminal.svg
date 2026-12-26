@@ -1,47 +1,21 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 808" width="920" height="808">
-  <rect x="1" y="1" width="918" height="806" rx="12" fill="#12100b" stroke="#3b2f19" stroke-width="1.5"/>
-  <rect x="1" y="1" width="918" height="38" rx="12" fill="#1c170f"/>
-  <rect x="1" y="27" width="918" height="12" fill="#1c170f"/>
-  <line x1="1" y1="39" x2="919" y2="39" stroke="#3b2f19" stroke-width="1"/>
-  <rect x="18" y="13" width="12" height="12" rx="3" fill="#F59E0B" opacity="0.85"/>
-  <text x="40" y="24" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12">unhack demo  ·  verbatim output</text>
-  <text x="898" y="24" text-anchor="end" fill="#F59E0B" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" opacity="0.8">unhack</text>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 288" width="920" height="288">
+  <rect x="1" y="1" width="918" height="286" rx="12" fill="#0c1412" stroke="#1e3a32" stroke-width="1.5"/>
+  <rect x="1" y="1" width="918" height="38" rx="12" fill="#121f1c"/>
+  <rect x="1" y="27" width="918" height="12" fill="#121f1c"/>
+  <line x1="1" y1="39" x2="919" y2="39" stroke="#1e3a32" stroke-width="1"/>
+  <rect x="18" y="13" width="12" height="12" rx="3" fill="#10B981" opacity="0.85"/>
+  <text x="40" y="24" fill="#94A3B8" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12">unhack v1.3.0  ·  inter-procedural Go AST taint + self-test</text>
+  <text x="898" y="24" text-anchor="end" fill="#10B981" font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="11" opacity="0.85">unhack</text>
   <g font-family="ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace" font-size="12.5" xml:space="preserve">
-    <text x="26" y="64" fill="#FCD34D" font-weight="700">$ unhack demo</text>
-    <text x="26" y="84" fill=""></text>
-    <text x="26" y="104" fill="#F87171" font-weight="700">unhack audit  [CRITICAL]  (7 finding(s), receipt 58574d9cbbdc9834)</text>
-    <text x="26" y="124" fill="#CBD5E1">  target: sandbox://demo-app</text>
+    <text x="26" y="64" fill="#34D399" font-weight="700">$ unhack test</text>
+    <text x="26" y="84" fill="#6EE7B7">ok  demo: 7 open -&gt; patched -&gt; 7 VERIFIED_FIXED (receipt 95ce83b93faa -&gt; e3b0c44298fc)</text>
+    <text x="26" y="104" fill="#6EE7B7">ok  mcp: JSON-RPC 2.0 server and 5 typed tools verified</text>
+    <text x="26" y="124" fill="#6EE7B7">ok  elapsed: 13.05ms</text>
     <text x="26" y="144" fill="#CBD5E1"></text>
-    <text x="26" y="164" fill="#F87171" font-weight="700">  [CRITICAL] ast/go-cmdi-taint                Tainted HTTP input flows into shell -c command string</text>
-    <text x="26" y="184" fill="#CBD5E1">             at handler.go:12  (id=37e169bb137b9a26, CWE-78)</text>
-    <text x="26" y="204" fill="#F87171" font-weight="700">  [CRITICAL] ast/go-sqli-taint                Tainted HTTP input flows into SQL Query</text>
-    <text x="26" y="224" fill="#CBD5E1">             at handler.go:11  (id=cd945ee2043e489e, CWE-89)</text>
-    <text x="26" y="244" fill="#F87171" font-weight="700">  [CRITICAL] http/cors-arbitrary-origin-creds CORS reflects arbitrary Origin with Access-Control-Al...</text>
-    <text x="26" y="264" fill="#CBD5E1">             at http://127.0.0.1:50068  (id=be817600cc401d73, CWE-942)</text>
-    <text x="26" y="284" fill="#F87171" font-weight="700">  [CRITICAL] http/exposed-sensitive-path      Environment file (/.env) exposed over HTTP</text>
-    <text x="26" y="304" fill="#CBD5E1">             at http://127.0.0.1:50068/.env  (id=f7e2819014402445, CWE-538)</text>
-    <text x="26" y="324" fill="#FB923C">  [HIGH    ] ast/go-tls-insecure              tls.Config sets InsecureSkipVerify: true</text>
-    <text x="26" y="344" fill="#CBD5E1">             at handler.go:13  (id=261a2c14ce14b635, CWE-295)</text>
-    <text x="26" y="364" fill="#FB923C">  [HIGH    ] deps/npm-lifecycle-script        Suspicious npm lifecycle install script</text>
-    <text x="26" y="384" fill="#CBD5E1">             at package.json  (id=73307f846ac62a1e, CWE-506)</text>
-    <text x="26" y="404" fill="#FBBF24">  [MEDIUM  ] http/missing-security-headers    Missing baseline HTTP security headers</text>
-    <text x="26" y="424" fill="#CBD5E1">             at http://127.0.0.1:50068  (id=3e557c6a7d5cccf2, CWE-693)</text>
-    <text x="26" y="444" fill="#CBD5E1"></text>
-    <text x="26" y="464" fill="#94A3B8">summary: 4 critical, 2 high, 1 medium, 0 low</text>
-    <text x="26" y="484" fill="#CBD5E1"></text>
-    <text x="26" y="504" fill="#34D399" font-weight="700">unhack verify  [VERIFIED_FIXED]</text>
-    <text x="26" y="524" fill="#94A3B8">  baseline receipt: 58574d9cbbdc9834</text>
-    <text x="26" y="544" fill="#94A3B8">  current receipt:  e3b0c44298fc1c14</text>
-    <text x="26" y="564" fill="#FCD34D">  fixed: 7  still_open: 0  regressions: 0</text>
-    <text x="26" y="584" fill="#6EE7B7">  [FIXED   ] ast/go-cmdi-taint                Tainted HTTP input flows into shell -c command string...</text>
-    <text x="26" y="604" fill="#6EE7B7">  [FIXED   ] http/cors-arbitrary-origin-creds CORS reflects arbitrary Origin with Access-Control-Al...</text>
-    <text x="26" y="624" fill="#6EE7B7">  [FIXED   ] ast/go-sqli-taint                Tainted HTTP input flows into SQL Query (handler.go)</text>
-    <text x="26" y="644" fill="#6EE7B7">  [FIXED   ] http/exposed-sensitive-path      Environment file (/.env) exposed over HTTP (http://12...</text>
-    <text x="26" y="664" fill="#6EE7B7">  [FIXED   ] ast/go-tls-insecure              tls.Config sets InsecureSkipVerify: true (handler.go)</text>
-    <text x="26" y="684" fill="#6EE7B7">  [FIXED   ] deps/npm-lifecycle-script        Suspicious npm lifecycle install script (package.json)</text>
-    <text x="26" y="704" fill="#6EE7B7">  [FIXED   ] http/missing-security-headers    Missing baseline HTTP security headers (http://127.0....</text>
-    <text x="26" y="724" fill="#FCD34D">  ed25519 attestation: verified (KOYblzPWDc5q/2hHezzN...)</text>
-    <text x="26" y="744" fill="#CBD5E1"></text>
-    <text x="26" y="764" fill="#94A3B8">elapsed: 30.11ms  (sandbox cleaned, zero external traffic)</text>
+    <text x="26" y="164" fill="#34D399" font-weight="700">$ unhack code --fail-on high .</text>
+    <text x="26" y="184" fill="#6EE7B7" font-weight="700">unhack audit  [PASS]  (0 finding(s), receipt e3b0c44298fc1c14)</text>
+    <text x="26" y="204" fill="#94A3B8">  target: .</text>
+    <text x="26" y="224" fill="#94A3B8"></text>
+    <text x="26" y="244" fill="#94A3B8">no security findings detected.</text>
   </g>
 </svg>

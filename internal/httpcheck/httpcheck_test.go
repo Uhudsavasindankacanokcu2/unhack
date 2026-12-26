@@ -24,9 +24,11 @@ func TestHTTPChecksAndExternalGuard(t *testing.T) {
 			_, _ = w.Write([]byte("DB_PASSWORD=supersecretvalue\n"))
 		case "/.git/HEAD":
 			_, _ = w.Write([]byte("ref: refs/heads/main\n"))
+		case "/graphql":
+			_, _ = w.Write([]byte(`{"data":{"__schema":{"queryType":{"name":"Query"}}}}`))
 		case "/private":
 			if strings.HasPrefix(r.Header.Get("Authorization"), "Bearer ") {
-				_, _ = w.Write([]byte(`{"account":"secret-data"}`))
+				_, _ = w.Write([]byte("Traceback (most recent call last):\n  File \"app.py\", line 1\n"))
 				return
 			}
 			http.Error(w, "unauthorized", http.StatusUnauthorized)
@@ -57,6 +59,8 @@ func TestHTTPChecksAndExternalGuard(t *testing.T) {
 		"http/cors-arbitrary-origin-creds",
 		"http/cookie-missing-flags",
 		"http/exposed-sensitive-path",
+		"http/graphql-introspection-enabled",
+		"http/stacktrace-disclosure",
 		"http/jwt-alg-none",
 		"http/idor-differential",
 	} {

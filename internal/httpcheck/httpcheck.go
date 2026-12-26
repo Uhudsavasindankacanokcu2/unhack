@@ -67,6 +67,22 @@ func Check(targetURL string, opts Options) ([]evidence.Finding, error) {
 	baseBody, _ := io.ReadAll(io.LimitReader(resp.Body, 64*1024))
 	_ = resp.Body.Close()
 
+	// Baseline stack-trace / unhandled runtime traceback disclosure check.
+	baseStr := string(baseBody)
+	if strings.Contains(baseStr, "Traceback (most recent call last):") ||
+		(strings.Contains(baseStr, "goroutine 1 [running]:") && !strings.Contains(targetURL, "/debug/pprof")) {
+		findings = append(findings, evidence.Finding{
+			RuleID:   "http/stacktrace-disclosure",
+			Engine:   "http",
+			Severity: "medium",
+			CWE:      "CWE-209",
+			Title:    "HTTP response leaks unhandled runtime stack trace",
+			Target:   targetURL,
+			Proof:    "GET " + targetURL + " returned runtime traceback markers in response body",
+			FixHint:  "Return generic error payloads to clients and send stack traces only to structured server logs.",
+		})
+	}
+
 	// Missing security headers.
 	var missing []string
 	if !strings.EqualFold(resp.Header.Get("X-Content-Type-Options"), "nosniff") {
@@ -192,6 +208,34 @@ func Check(targetURL string, opts Options) ([]evidence.Finding, error) {
 				Target:   base + p.path,
 				Proof:    fmt.Sprintf("GET %s -> HTTP %d (%q)", p.path, pr.StatusCode, snip),
 				FixHint:  "Deny public access to dotfiles, metadata directories, and debug endpoints at the router or web server.",
+			})
+		}
+	}
+
+	// 2b. Read-only GraphQL introspection check on /graphql.
+	gqlURL := base + "/graphql"
+	if strings.HasSuffix(strings.ToLower(u.Path), "/graphql") {
+		gqlURL = targetURL
+	}
+	greq, _ := http.NewRequest(http.MethodPost, gqlURL, strings.NewReader(`{"query":"{__schema{queryType{name}}}"}`))
+	greq.Header.Set("Content-Type", "application/json")
+	if opts.AuthHeader != "" {
+		greq.Header.Set("Authorization", opts.AuthHeader)
+	}
+	if gresp, gerr := client.Do(greq); gerr == nil {
+		gb, _ := io.ReadAll(io.LimitReader(gresp.Body, 16*1024))
+		_ = gresp.Body.Close()
+		gs := string(gb)
+		if gresp.StatusCode == 200 && strings.Contains(gs, `"__schema"`) && strings.Contains(gs, `"queryType"`) {
+			findings = append(findings, evidence.Finding{
+				RuleID:   "http/graphql-introspection-enabled",
+				Engine:   "http",
+				Severity: "medium",
+				CWE:      "CWE-200",
+				Title:    "GraphQL schema introspection enabled",
+				Target:   gqlURL,
+				Proof:    `POST /graphql {__schema{queryType{name}}} returned HTTP 200 with schema metadata`,
+				FixHint:  "Disable GraphQL introspection outside local development environments.",
 			})
 		}
 	}

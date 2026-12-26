@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.3.0 - 2026-12-26
+
+- Added two-pass package-level inter-procedural Go AST taint summaries (`internal/goast.AnalyzePackageFiles`) tracking source helpers, passthrough helpers, path-cleaning helpers, and sink wrappers across `.go` files in the same directory.
+- Added `uv.lock` and `poetry.lock` Python lockfile extractors (skipping virtual/editable root entries) for `--osv`.
+- Added read-only GraphQL introspection (`http/graphql-introspection-enabled`) and unhandled runtime stack-trace disclosure (`http/stacktrace-disclosure`) checks to `internal/httpcheck`.
+
 ## 1.2.0 - 2026-12-26
 
 - Added inline auditable suppressions (`// unhack:ignore <rule-id> <reason>` and `# unhack:ignore <rule-id> <reason>`). Bare ignores without a reason of at least 3 characters are rejected.

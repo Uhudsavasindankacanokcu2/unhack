@@ -29,8 +29,8 @@
 
 ## Analyzers
 
-1. **`internal/goast` (Go compiler AST taint & hardening):**
-   Parses non-test `.go` files using `go/parser`, `go/token`, and `go/ast`. Tracks intra-procedural taint per function from `http.Request` sources (`r.URL`, `r.FormValue`, `r.PostFormValue`, `r.PathValue`, `r.Header.Get`, `r.Cookie`, `r.Body`) across assignments, `+`, `fmt.Sprintf`, `strings.Join`, and `filepath.Join`. Clears taint through numeric parsers (`strconv.Atoi`, `strconv.ParseInt`, etc.) and path taint through `filepath.Base` or `filepath.Rel`/`strings.HasPrefix` containment guards. Checks SQL, shell command, path traversal, SSRF, and open-redirect sinks, plus structural checks for `http.Server` / `http.ListenAndServe` missing timeouts, `tls.Config{InsecureSkipVerify: true}`, and `math/rand` inside secret/token/key functions.
+1. **`internal/goast` (Go compiler AST inter-procedural taint & hardening):**
+   Parses non-test `.go` files per directory using `go/parser`, `go/token`, and `go/ast`. Pass 1 computes two-round fixed-point summaries (`FuncSummary`) for same-package helpers returning request taint, passing tainted arguments through, sanitizing paths (`filepath.Base`), or forwarding parameters into SQL/command/path/SSRF sinks. Pass 2 tracks HTTP request sources across handlers and helper calls, plus checks for `http.Server` missing timeouts, `InsecureSkipVerify: true`, `.ParseUnverified(` JWT calls, and `math/rand` inside secret/token/key functions.
 2. **`internal/taint` (JS/TS & Python lexical multi-line taint):**
    Strips comments and tracks local variables tainted from HTTP request accessors (`req.query`, `req.params`, `req.body`, `request.args`, `request.form`, `request.json`) across multi-line assignments, string concatenation, template literals, and f-strings into SQL, command, SSRF, and template/DOM XSS sinks.
 3. **`internal/depsaudit` (manifest hygiene & optional `OSV.dev` batch query):**
@@ -42,6 +42,6 @@
 
 ## Boundaries
 
-- Intra-procedural taint does not yet model cross-function helper summaries (see open contributor issues).
+- Inter-procedural taint currently resolves package-local top-level functions (cross-package call graphs and interface dispatch remain out of scope).
 - Static findings never execute target project code.
 - `unhack mcp` exposes the same deterministic engines over stdio JSON-RPC 2.0.
