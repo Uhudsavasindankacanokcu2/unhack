@@ -147,3 +147,38 @@ func showUser(db *sql.DB, w http.ResponseWriter, r *http.Request) {
 		t.Fatalf("expected inter-procedural ast/go-sqli-taint in handlers.go, got %+v", res)
 	}
 }
+
+func TestGoASTPathValueOpenRedirectValidation(t *testing.T) {
+	const openRedirect = "ast/go-open-redirect-taint"
+	const traversal = "ast/go-pathtraversal-taint"
+	// name, src, want rule ("" means no open-redirect finding)
+	tests := []struct{ name, src, want string }{
+		{"pathvalue redirect", `package p; import "net/http"; func h(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, r.PathValue("next"), 302) }`, openRedirect},
+		{"pathvalue servefile", `package p; import "net/http"; func h(w http.ResponseWriter, r *http.Request) { http.ServeFile(w, r, r.PathValue("file")) }`, traversal},
+		{"relative positive", `package p; import ("net/http"; "strings"); func h(w http.ResponseWriter, r *http.Request) { target := r.PathValue("next"); if strings.HasPrefix(target, "/") && !strings.HasPrefix(target, "//") { http.Redirect(w, r, target, 302) } }`, ""},
+		{"relative early return", `package p; import ("net/http"; "strings"); func h(w http.ResponseWriter, r *http.Request) { target := r.PathValue("next"); if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") { http.Error(w, "bad", 400); return }; http.Redirect(w, r, target, 302) }`, ""},
+		{"host positive", `package p; import ("net/http"; "net/url"); func h(w http.ResponseWriter, r *http.Request) { target := r.PathValue("next"); u, err := url.Parse(target); if err == nil && u.Host == "" { http.Redirect(w, r, target, 302) } }`, ""},
+		{"host early return", `package p; import ("net/http"; "net/url"); func h(w http.ResponseWriter, r *http.Request) { target := r.PathValue("next"); u, err := url.Parse(target); if err != nil || u.Host != "" { http.Error(w, "bad", 400); return }; http.Redirect(w, r, target, 302) }`, ""},
+		{"literal", `package p; import "net/http"; func h(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/home", 302) }`, ""},
+		{"untainted", `package p; import "net/http"; func h(w http.ResponseWriter, r *http.Request) { target := "/dashboard"; http.Redirect(w, r, target, 302) }`, ""},
+		{"unguarded helper", `package p; import "net/http"; func redirect(w http.ResponseWriter, r *http.Request, target string) { http.Redirect(w, r, target, 302) }; func h(w http.ResponseWriter, r *http.Request) { redirect(w, r, r.PathValue("next")) }`, openRedirect},
+		{"guarded helper relative", `package p; import ("net/http"; "strings"); func redirect(w http.ResponseWriter, r *http.Request, target string) { if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") { return }; http.Redirect(w, r, target, 302) }; func h(w http.ResponseWriter, r *http.Request) { redirect(w, r, r.PathValue("next")) }`, ""},
+		{"guarded helper host", `package p; import ("net/http"; "net/url"); func redirect(w http.ResponseWriter, r *http.Request, target string) { u, err := url.Parse(target); if err == nil && u.Host == "" { http.Redirect(w, r, target, 302) } }; func h(w http.ResponseWriter, r *http.Request) { redirect(w, r, r.PathValue("next")) }`, ""},
+		{"caller validated helper", `package p; import ("net/http"; "strings"); func redirect(w http.ResponseWriter, r *http.Request, target string) { http.Redirect(w, r, target, 302) }; func h(w http.ResponseWriter, r *http.Request) { target := r.PathValue("next"); if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") { return }; redirect(w, r, target) }`, ""},
+		{"half validation still flagged", `package p; import ("net/http"; "strings"); func h(w http.ResponseWriter, r *http.Request) { target := r.PathValue("next"); if strings.HasPrefix(target, "/") { http.Redirect(w, r, target, 302) } }`, openRedirect},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			seen := map[string]bool{}
+			for _, f := range AnalyzeFile("handler.go", tc.src) {
+				seen[f.RuleID] = true
+			}
+			if tc.want == "" && seen[openRedirect] {
+				t.Fatalf("unexpected %s finding in %v", openRedirect, seen)
+			}
+			if tc.want != "" && !seen[tc.want] {
+				t.Fatalf("missing %s finding in %v", tc.want, seen)
+			}
+		})
+	}
+}

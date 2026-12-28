@@ -161,6 +161,7 @@ func summarizeFunc(fn *ast.FuncDecl, fset *token.FileSet, existing map[string]*F
 	_, idxByName, reqParams := paramNamesByIndex(fn.Type)
 	posLine := func(p token.Pos) int { return fset.Position(p).Line }
 	hasPathGuard := blockHasPathGuard(fn.Body)
+	scopes := redirectValidation(fn.Body)
 
 	sum := &FuncSummary{
 		PassthroughParams: make(map[int]bool),
@@ -349,6 +350,18 @@ func summarizeFunc(fn *ast.FuncDecl, fset *token.FileSet, existing map[string]*F
 				}
 			}
 
+			// Open redirect sink on parameter. Helpers that validate the target
+			// (relative path or empty parsed host) are not sinks.
+			if pkg == "http" && fnName == "Redirect" && len(stmt.Args) >= 3 {
+				if pi, ok := exprParamIdx(stmt.Args[2]); ok && !validatedParamRedirectArg(stmt.Args[2], paramTainted, scopes, stmt.Pos()) {
+					sum.SinkParams[pi] = SinkParamSpec{
+						RuleID: "ast/go-open-redirect-taint", Severity: "medium", CWE: "CWE-601",
+						Title:     "Tainted HTTP input flows into http.Redirect target via " + fn.Name.Name,
+						SinkLabel: "http.Redirect", FixHint: "Validate redirect targets as relative paths or against an allowlist of hosts",
+					}
+				}
+			}
+
 			// Direct SSRF sink on parameter.
 			if pkg == "http" && (fnName == "Get" || fnName == "Post" || fnName == "Head" || fnName == "NewRequest" || fnName == "NewRequestWithContext") {
 				argIdx := 0
@@ -378,6 +391,9 @@ func summarizeFunc(fn *ast.FuncDecl, fset *token.FileSet, existing map[string]*F
 						if argIdx >= len(stmt.Args) {
 							continue
 						}
+						if spec.RuleID == "ast/go-open-redirect-taint" && validatedParamRedirectArg(stmt.Args[argIdx], paramTainted, scopes, stmt.Pos()) {
+							continue
+						}
 						if spec.IsPathSink && (hasPathGuard || isPathCleanExpr(stmt.Args[argIdx], existing)) {
 							continue
 						}
@@ -401,6 +417,7 @@ func analyzeFunc(target string, fset *token.FileSet, name string, ftype *ast.Fun
 	_, _, reqParams := paramNamesByIndex(ftype)
 
 	hasPathGuard := blockHasPathGuard(body)
+	scopes := redirectValidation(body)
 	tainted := make(map[string]string)     // var -> provenance string
 	pathClean := make(map[string]bool)     // var passed through filepath.Base
 	isSecretFn := nameLooksSecretive(name) // e.g. generateToken, newAPIKey
@@ -497,6 +514,9 @@ func analyzeFunc(target string, fset *token.FileSet, name string, ftype *ast.Fun
 							continue
 						}
 						arg := stmt.Args[argIdx]
+						if spec.RuleID == "ast/go-open-redirect-taint" && validatedRedirectArg(arg, tainted, scopes, stmt.Pos()) {
+							continue
+						}
 						if spec.IsPathSink {
 							if hasPathGuard || isPathCleanExpr(arg, summaries) {
 								continue
@@ -614,7 +634,7 @@ func analyzeFunc(target string, fset *token.FileSet, name string, ftype *ast.Fun
 			}
 
 			// Open redirect sink.
-			if pkg == "http" && fnName == "Redirect" && len(stmt.Args) >= 3 {
+			if pkg == "http" && fnName == "Redirect" && len(stmt.Args) >= 3 && !validatedRedirectArg(stmt.Args[2], tainted, scopes, stmt.Pos()) {
 				if prov := exprTaint(stmt.Args[2], reqParams, tainted, posLine(stmt.Pos()), summaries); prov != "" {
 					add("ast/go-open-redirect-taint", "medium", "CWE-601",
 						"Tainted HTTP input flows into http.Redirect target", stmt.Pos(),
@@ -819,4 +839,200 @@ func nameLooksSecretive(name string) bool {
 		}
 	}
 	return false
+}
+
+// validationScope is a range where name is a proven-safe redirect target:
+// a relative path ("/x", never "//host") or a URL with an empty parsed host.
+// It only suppresses the open-redirect rule, never path traversal.
+type validationScope struct {
+	name       string
+	start, end token.Pos
+}
+
+func redirectValidation(body *ast.BlockStmt) []validationScope {
+	parsed := map[string]string{} // url.Parse result var -> target var
+	ast.Inspect(body, func(n ast.Node) bool {
+		if stmt, ok := n.(*ast.AssignStmt); ok && len(stmt.Rhs) == 1 && len(stmt.Lhs) > 0 {
+			if call, ok := unwrapParen(stmt.Rhs[0]).(*ast.CallExpr); ok && isCallNamed(call, "url", "Parse") && len(call.Args) == 1 {
+				if id, ok := stmt.Lhs[0].(*ast.Ident); ok && identName(call.Args[0]) != "" {
+					parsed[id.Name] = identName(call.Args[0])
+				}
+			}
+		}
+		return true
+	})
+	var scopes []validationScope
+	ast.Inspect(body, func(n ast.Node) bool {
+		switch node := n.(type) {
+		case *ast.IfStmt: // if valid(target) { redirect }
+			for name := range validationNames(node.Cond, parsed, true) {
+				scopes = append(scopes, validationScope{name, node.Body.Pos(), node.Body.End()})
+			}
+		case *ast.BlockStmt: // if !valid(target) { return }; redirect
+			for _, stmt := range node.List {
+				if ifStmt, ok := stmt.(*ast.IfStmt); ok && blockReturns(ifStmt.Body) {
+					for name := range validationNames(ifStmt.Cond, parsed, false) {
+						scopes = append(scopes, validationScope{name, ifStmt.End(), node.End()})
+					}
+				}
+			}
+		}
+		return true
+	})
+	return scopes
+}
+
+func blockReturns(block *ast.BlockStmt) bool {
+	for _, stmt := range block.List {
+		if _, ok := stmt.(*ast.ReturnStmt); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// validationNames returns targets proven safe when cond has the given
+// truth value: relative-path checks joined by && (or their De Morgan
+// form under ||), and u.Host == "" / != "" for u from url.Parse(target).
+func validationNames(cond ast.Expr, parsed map[string]string, positive bool) map[string]bool {
+	switch e := unwrapParen(cond).(type) {
+	case *ast.UnaryExpr:
+		if e.Op == token.NOT {
+			return validationNames(e.X, parsed, !positive)
+		}
+	case *ast.BinaryExpr:
+		op := token.LOR
+		if positive {
+			op = token.LAND
+		}
+		if e.Op == op {
+			names := relativeValidation(flattenCond(e, op), !positive)
+			for _, part := range flattenCond(e, op) {
+				for name := range validationNames(part, parsed, positive) {
+					names[name] = true
+				}
+			}
+			return names
+		}
+		if name, empty, ok := hostValidation(e, parsed); ok && empty == positive {
+			return map[string]bool{name: true}
+		}
+	}
+	return map[string]bool{}
+}
+
+func flattenCond(expr ast.Expr, op token.Token) []ast.Expr {
+	if e, ok := unwrapParen(expr).(*ast.BinaryExpr); ok && e.Op == op {
+		return append(flattenCond(e.X, op), flattenCond(e.Y, op)...)
+	}
+	return []ast.Expr{expr}
+}
+
+// relativeValidation needs both halves: "/" alone admits "//evil.example"
+// and rejecting "//" alone admits "https://evil.example".
+func relativeValidation(parts []ast.Expr, negative bool) map[string]bool {
+	slash, doubleSlash := map[string]bool{}, map[string]bool{}
+	for _, part := range parts {
+		target, prefix, negated, ok := hasPrefixCall(part)
+		if !ok {
+			continue
+		}
+		switch {
+		case prefix == "/" && negated == negative:
+			slash[target] = true
+		case prefix == "//" && negated != negative:
+			doubleSlash[target] = true
+		}
+	}
+	names := map[string]bool{}
+	for target := range slash {
+		if doubleSlash[target] {
+			names[target] = true
+		}
+	}
+	return names
+}
+
+func hasPrefixCall(expr ast.Expr) (target, prefix string, negated, ok bool) {
+	if e, isUnary := unwrapParen(expr).(*ast.UnaryExpr); isUnary && e.Op == token.NOT {
+		target, prefix, negated, ok = hasPrefixCall(e.X)
+		return target, prefix, !negated, ok
+	}
+	call, isCall := unwrapParen(expr).(*ast.CallExpr)
+	if !isCall || len(call.Args) != 2 || !isCallNamed(call, "strings", "HasPrefix") {
+		return "", "", false, false
+	}
+	target, prefix = identName(call.Args[0]), stringLit(call.Args[1])
+	return target, prefix, false, target != "" && prefix != ""
+}
+
+func hostValidation(e *ast.BinaryExpr, parsed map[string]string) (string, bool, bool) {
+	if e.Op != token.EQL && e.Op != token.NEQ {
+		return "", false, false
+	}
+	for _, pair := range [][2]ast.Expr{{e.X, e.Y}, {e.Y, e.X}} {
+		sel, ok := unwrapParen(pair[0]).(*ast.SelectorExpr)
+		if !ok || sel.Sel.Name != "Host" || !isEmptyStringLit(pair[1]) {
+			continue
+		}
+		if id, ok := sel.X.(*ast.Ident); ok && parsed[id.Name] != "" {
+			return parsed[id.Name], e.Op == token.EQL, true
+		}
+	}
+	return "", false, false
+}
+
+func validatedRedirectArg(arg ast.Expr, tainted map[string]string, scopes []validationScope, pos token.Pos) bool {
+	names := map[string]bool{}
+	ast.Inspect(arg, func(n ast.Node) bool {
+		if id, ok := n.(*ast.Ident); ok && tainted[id.Name] != "" {
+			names[id.Name] = true
+		}
+		return true
+	})
+	if len(names) == 0 {
+		return false
+	}
+	for name := range names {
+		validated := false
+		for _, scope := range scopes {
+			if scope.name == name && pos >= scope.start && pos <= scope.end {
+				validated = true
+			}
+		}
+		if !validated {
+			return false
+		}
+	}
+	return true
+}
+
+func validatedParamRedirectArg(arg ast.Expr, paramTainted map[string]int, scopes []validationScope, pos token.Pos) bool {
+	names := make(map[string]string, len(paramTainted))
+	for name := range paramTainted {
+		names[name] = "param"
+	}
+	return validatedRedirectArg(arg, names, scopes, pos)
+}
+
+func identName(expr ast.Expr) string {
+	if id, ok := unwrapParen(expr).(*ast.Ident); ok {
+		return id.Name
+	}
+	return ""
+}
+
+func unwrapParen(expr ast.Expr) ast.Expr {
+	for {
+		paren, ok := expr.(*ast.ParenExpr)
+		if !ok {
+			return expr
+		}
+		expr = paren.X
+	}
+}
+
+func isEmptyStringLit(expr ast.Expr) bool {
+	lit, ok := unwrapParen(expr).(*ast.BasicLit)
+	return ok && lit.Kind == token.STRING && (lit.Value == "\"\"" || lit.Value == "``")
 }
